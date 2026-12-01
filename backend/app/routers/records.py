@@ -29,7 +29,7 @@ from ..models import Batch, Material, Project, SavedView, Supplier, Ticket, User
 from ..permissions import has_permission, require
 from ..rate_limit import limited
 from ..schemas import TicketOut
-from ..services import aggregates
+from ..services import consistency, aggregates
 from ..services import duplicates as dup_svc
 from ..services import export as export_svc
 from ..services import pricing as pricing_svc
@@ -59,6 +59,8 @@ class RecordsSummary(BaseModel):
     verified_tons: Decimal
     verified_cost: Decimal
     verified_unpriced: int
+    # Approved quantities that aren't tons, each in its own unit: never added to the tons.
+    other_units: list[dict] = []
 
 
 class RecordsPage(BaseModel):
@@ -88,6 +90,8 @@ def search_records(
         aggregates.counted_tons().label("tons"), aggregates.counted_cost().label("cost"), aggregates.unpriced().label("unpriced")),
         **filters)).one()
     tons, cost = aggregates.as_decimal(totals.tons, 3), aggregates.as_decimal(totals.cost, 2)
+    other_units = aggregates.other_units(db.execute(filtered_query(select(*aggregates.OTHER_UNIT_COLUMNS), **filters)
+                                                    .where(aggregates.OTHER_UNITS).group_by(Ticket.unit)))
     unpriced = int(totals.unpriced)
 
     # Blank values go last whichever way it's sorted, on every database.
@@ -100,12 +104,16 @@ def search_records(
     names = pricing_svc.catalog_names(db, organization_id)
     people = names_by_id(db, organization_id)
     aliases = pricing_svc.alias_suggestions(db, organization_id, names)
+    # Once per page, not once per row (they were 3 queries a row: 150 of a 50-row page's 161).
+    similar = consistency.similar_names(db, organization_id)
+    numbers = consistency.ticket_numbers(db, organization_id)
     return RecordsPage(
-        rows=[_out(db, t, organization_id, table, duplicate_index=index, catalog=names, people=people, aliases=aliases)
+        rows=[_out(db, t, organization_id, table, duplicate_index=index, catalog=names, people=people, aliases=aliases,
+                   similar=similar, numbers=numbers)
               for t in tickets],
         total=total, page=page, page_size=page_size,
         summary=RecordsSummary(records=total, by_status=by_status, verified_tons=tons, verified_cost=cost,
-                               verified_unpriced=unpriced),
+                               verified_unpriced=unpriced, other_units=other_units),
     )
 
 

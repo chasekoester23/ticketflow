@@ -34,6 +34,7 @@ PROJECTS = 20
 
 READS = [
     ("One batch's tickets", "/api/batches/1/tickets"),
+    ("One batch's scan check", "/api/batches/1/manifest"),
     ("Uploads list", "/api/batches/queue"),
     ("Dashboard", "/api/dashboard"),
     ("Register, first page", "/api/records/search?page_size=50"),
@@ -45,6 +46,14 @@ READS = [
     ("Name variants", "/api/records/name-variants?field=supplier"),
     ("Invoice list, 20 lines", "/api/invoice-comparisons"),
     ("Invoice overview", "/api/invoice-comparisons/overview"),
+    ("Invoice exceptions", "/api/exceptions"),
+    ("Invoice exceptions CSV", "/api/exceptions.csv?status=all"),
+    ("Project directory", "/api/projects/directory"),
+    ("Review queue", "/api/review-queue"),
+    ("Invoice register", "/api/invoice-comparisons/register"),
+    ("Cost report, by week", "/api/reports/summary?period=week"),
+    ("Cost report, one project, by day", "/api/reports/summary?project_id=1&period=day"),
+    ("Cost report Excel", "/api/reports/summary.xlsx?period=month"),
     ("Project report", "/api/reports/project/1"),
     ("Pilot report", "/api/reports/pilot"),
     ("CSV export, one project", "/api/records/export.csv?project_id=1"),

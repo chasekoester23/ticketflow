@@ -15,10 +15,12 @@ from sqlalchemy.orm import Session
 from ..auth import current_organization_id
 from ..config import settings
 from ..db import SessionLocal, get_db
-from ..models import AuditEvent, Batch, InvoiceTicketLink, Project, ScanEvent, ScanSlot, Ticket, UploadedFile, User, as_utc
+from ..models import AuditEvent, Batch, Hauler, InvoiceTicketLink, Project, ScanEvent, ScanSlot, Ticket, UploadedFile, User, as_utc
 from ..permissions import has_permission, require
 from ..rate_limit import limited
 from ..schemas import BatchOut, BatchProgress, BatchQueueRow, FlagIn, TicketOut, TicketPatch, VerifyIn
+from ..services import haul_billing as haul_svc
+from ..services import units
 from ..services import export as export_svc
 from ..services import duplicates as dup_svc
 from ..services import consistency, pipeline, jobqueue, scan_manifest, storage
@@ -84,6 +86,9 @@ def create_batch(
         raise HTTPException(422, "layout must be 'single' or 'grid_2x2'")
     if intake_mode not in ("extract", "manual"):
         raise HTTPException(422, "intake_mode must be 'extract' or 'manual'")
+    if intake_mode == "extract" and not settings.ai_reading_enabled:
+        # Before anything is stored: an upload that would be read can't be made here at all.
+        raise HTTPException(409, "Automatic reading is turned off for this workspace. Upload for entry by hand instead.")
     if project_id is not None:
         project = db.scalar(select(Project).where(
             Project.id == project_id, Project.organization_id == organization_id
@@ -111,6 +116,9 @@ def create_batch(
         total_bytes += len(data)
         if len(original_name) > 255:
             rejected.append("A file name exceeds 255 characters; rename the scan before uploading")
+        elif ext in (".heic", ".heif"):
+            rejected.append(f"{original_name}: iPhone HEIC photos can't be read yet. Export it as JPEG (on a Mac: open it "
+                            "in Preview, File > Export, JPEG), or set the iPhone's Camera > Formats to Most Compatible")
         elif ext not in ALLOWED_EXT:
             rejected.append(f"{original_name}: unsupported file type (PDF, JPG, PNG only)")
         elif not data:
@@ -368,7 +376,8 @@ def _out(
     elif t.status == "verified" and t.price_snapshot_state == "unpriced":
         notes = ["No rate was available at verification. Enter the documented rate as an override and re-verify this ticket."]
     elif price is None:
-        notes = pricing_svc.unresolved_names(db, t, organization_id, catalog) or ["No rate configured for this supplier and material"]
+        notes = (pricing_svc.unresolved_names(db, t, organization_id, catalog)
+                 or [pricing_svc.unpriced_reason(t, table) or "No rate configured for this supplier and material"])
     else:
         notes = []
     out = TicketOut.model_validate(t)
@@ -398,6 +407,10 @@ def ticket_revision(t: Ticket, price: Decimal | None) -> str:
         f"{t.unit_price_override:.4f}" if t.unit_price_override is not None else None,
         f"{price:.4f}" if price is not None else None,
         t.status, bool(t.tonnage_confirmed),
+        *([t.hauler_id, t.truck_number] if t.hauler_id is not None or t.truck_number else []),
+        # Only when not the default, so a ticket in tons keeps the revision it always had.
+        *([t.unit] if (t.unit or "ton") != "ton" else []),
+        *([str(t.gross_weight), str(t.tare_weight), t.weight_unit] if t.gross_weight is not None or t.tare_weight is not None else []),
     ]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
@@ -427,6 +440,11 @@ def _verified_by(db: Session, t: Ticket, organization_id: int,
     if people is None:
         people = names_by_id(db, organization_id)
     return people.get(t.verified_by_user_id)
+
+
+def _clear_haul(t: Ticket) -> None:
+    """The locked hauling charge goes with the approval; it's worked out again at the next one."""
+    t.haul_billing = t.haul_rate_id = t.haul_unit_rate = t.haul_cost = None
 
 
 def _withdraw_approval(t: Ticket) -> None:
@@ -473,7 +491,28 @@ def apply_review_edit(db: Session, t: Ticket, user: User, field: str, new) -> bo
 def _refresh_flags(t: Ticket) -> None:
     t.flags = compute_flags(
         ticket_number=t.ticket_number, delivery_date=t.delivery_date, material_type=t.material_type,
-        tonnage=t.tonnage, supplier=t.supplier, job_location=t.job_location, raw_date="x" if t.delivery_date else None)
+        tonnage=t.tonnage, supplier=t.supplier, job_location=t.job_location, raw_date="x" if t.delivery_date else None,
+        unit=t.unit, gross_weight=t.gross_weight, tare_weight=t.tare_weight, weight_unit=t.weight_unit)
+
+
+def _convert_pounds(t: Ticket, changes: dict) -> None:
+    """A quantity entered in pounds is saved in tons (2,000 lb = 1 t), keeping the pounds.
+
+    The figure as written goes to source_quantity/source_unit, so the record always shows
+    where its tons came from. Entering the quantity in any other unit clears that source.
+    """
+    if changes.get("unit") == "lb":
+        pounds = changes.get("tonnage", t.tonnage if t.source_unit != "lb" else t.source_quantity)
+        if pounds is None:
+            raise HTTPException(422, "Enter the pounds to convert them to tons.")
+        changes["tonnage"] = units.pounds_to_tons(pounds)
+        changes["unit"], changes["source_quantity"], changes["source_unit"] = "ton", pounds, "lb"
+        if changes["tonnage"] <= 0:
+            raise HTTPException(422, "That's less than a thousandth of a ton. Check the pounds.")
+    elif "tonnage" in changes or "unit" in changes:
+        changes["source_quantity"] = changes["source_unit"] = None
+    if changes.get("unit") is None and "unit" in changes:
+        changes.pop("unit")  # unit can't be blank: it is always ton, cy, load, each or gal
 
 
 @router.patch("/tickets/{ticket_id}", response_model=TicketOut)
@@ -483,6 +522,9 @@ def patch_ticket(ticket_id: int, patch: TicketPatch, db: Session = Depends(get_d
     t = _ticket_or_404(db, ticket_id, organization_id, lock=True)
     _require_revision(db, t, organization_id, if_match)
     changes = patch.model_dump(exclude_unset=True)
+    if changes.get("hauler_id") is not None and not db.scalar(select(Hauler.id).where(
+            Hauler.id == changes["hauler_id"], Hauler.organization_id == organization_id)):
+        raise HTTPException(404, "Hauler not found")
     if (
         "unit_price_override" in changes
         and changes["unit_price_override"] != t.unit_price_override
@@ -490,6 +532,7 @@ def patch_ticket(ticket_id: int, patch: TicketPatch, db: Session = Depends(get_d
     ):
         # A price override changes locked project cost; it is a manager decision.
         raise HTTPException(403, "Your role does not allow changing a ticket's unit price.")
+    _convert_pounds(t, changes)
     changed = False
     for field, new in changes.items():
         if isinstance(new, str):
@@ -504,7 +547,7 @@ def patch_ticket(ticket_id: int, patch: TicketPatch, db: Session = Depends(get_d
         changed = True
         _audit(db, t, user, field, old, new)
         setattr(t, field, new)
-        if field == "tonnage":  # a changed quantity must be re-confirmed
+        if field in ("tonnage", "unit"):  # a changed quantity must be re-confirmed
             t.tonnage_confirmed = False
         if t.status == "verified":
             # Any changed field (including price) invalidates the previous approval.
@@ -522,6 +565,7 @@ def patch_ticket(ticket_id: int, patch: TicketPatch, db: Session = Depends(get_d
         t.applied_unit_price = None
         t.applied_price_source = None
         t.approved_cost = None
+        _clear_haul(t)
     _refresh_flags(t)
     db.commit()
     return _out(db, t, organization_id)
@@ -537,7 +581,9 @@ def verify_ticket(ticket_id: int, body: VerifyIn | None = Body(default=None), db
     _refresh_flags(t)
     # Unusually high tonnage is a warning, not an absolute rejection: some
     # legitimate delivery tickets may be for a bulk shipment.
-    blocking = [f for f in t.flags if not f.startswith("Tonnage unusually large")]
+    # So is a scale ticket whose gross minus tare differs from its net: the person checks
+    # it against the scan and approves the right figure. Tare above gross does block.
+    blocking = [f for f in t.flags if not f.startswith(("Tonnage unusually large", "Weights: gross minus tare"))]
     if blocking:
         raise HTTPException(422, "Resolve ticket issues before verification: " + "; ".join(blocking))
     if t.status != "verified":
@@ -578,9 +624,17 @@ def verify_ticket(ticket_id: int, body: VerifyIn | None = Body(default=None), db
         if t.price_snapshot_state in ("priced", "unpriced"):
             return _out(db, t, organization_id)  # repeated verify must not reprice an approved ticket
 
-    price, source = pricing_svc.unit_price_for(t, pricing_svc.rate_table(db, organization_id))
+    table = pricing_svc.rate_table(db, organization_id)
+    price, source = pricing_svc.unit_price_for(t, table)
     _audit(db, t, user, "status", t.status, "verified")
     _audit(db, t, user, "verified_unit_price", None, price)
+    # Hauling, once: never on top of a delivered (freight-included) price or an hourly shift.
+    freight = table.for_ticket(t).freight if source in ("rate", "project_rate") else None
+    haul = haul_svc.charge_for(t, project_id=db.scalar(select(Batch.project_id).where(Batch.id == t.batch_id)),
+                               freight=freight, rates=haul_svc.unit_rates(db, organization_id) if t.hauler_id else [])
+    t.haul_billing, t.haul_rate_id, t.haul_unit_rate, t.haul_cost = haul.billing, haul.rate_id, haul.unit_rate, haul.cost
+    if haul.billing:
+        _audit(db, t, user, "haul_charge", None, f"{haul.billing}{f' {haul.cost}' if haul.cost is not None else ''}")
     t.applied_unit_price = price
     t.applied_price_source = source
     t.price_snapshot_state = "priced" if price is not None else "unpriced"
@@ -615,6 +669,7 @@ def flag_ticket(ticket_id: int, body: FlagIn | None = Body(default=None), db: Se
     t.applied_unit_price = None
     t.applied_price_source = None
     t.approved_cost = None
+    _clear_haul(t)
     db.commit()
     return _out(db, t, organization_id)
 
@@ -633,6 +688,7 @@ def skip_ticket(ticket_id: int, db: Session = Depends(get_db),
     t.applied_unit_price = None
     t.applied_price_source = None
     t.approved_cost = None
+    _clear_haul(t)
     db.commit()
     return _out(db, t, organization_id)
 

@@ -90,6 +90,8 @@ def test_a_recent_heartbeat_means_running_and_an_old_one_doesnt(client):
 
 
 def test_worker_run_beats_and_clears_its_heartbeat(client, monkeypatch):
+    # The heartbeat file is the single-machine worker's; on either database it's what's tested here.
+    monkeypatch.setattr(settings, "worker_coordination", "local")
     from app.routers import api as api_module
     from scripts import run_worker
     from .conftest import FixtureExtractor
@@ -98,10 +100,10 @@ def test_worker_run_beats_and_clears_its_heartbeat(client, monkeypatch):
     monkeypatch.setattr(run_worker, "get_extractor", FixtureExtractor)
     real_claim = run_worker.claim_next
 
-    def claim(db):
+    def claim(db, *args):
         time.sleep(0.05)
         seen.append(system_health.heartbeat_path().exists())
-        return real_claim(db)
+        return real_claim(db, *args)
 
     monkeypatch.setattr(run_worker, "claim_next", claim)
     assert run_worker.run(once=True, poll_seconds=0.25) == 0
@@ -110,6 +112,7 @@ def test_worker_run_beats_and_clears_its_heartbeat(client, monkeypatch):
 
 
 def test_missing_and_old_backups_are_called_out(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(system_health, "uses_pg_backups", lambda _db: False)  # backup.py's check; PostgreSQL's is in test_c_internet_facing.py
     monkeypatch.setattr(settings, "backup_dir", tmp_path / "none")
     assert _check(client.get("/api/system/status").json(), "Backups")["state"] == "problem"
     old = tmp_path / "b" / "ticketflow-old"
@@ -331,6 +334,7 @@ def test_header_row_is_skipped_only_when_first():
 
 
 def test_a_backup_only_on_this_computer_says_so_and_a_verified_copy_elsewhere_is_ok(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(system_health, "uses_pg_backups", lambda _db: False)  # backup.py's check; PostgreSQL's is in test_c_internet_facing.py
     from datetime import datetime, timezone
     folder = tmp_path / "b" / "ticketflow-20261110-120000"
     folder.mkdir(parents=True)

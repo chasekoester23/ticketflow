@@ -1,4 +1,8 @@
-export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+// Where the browser sends API requests. Unset means the localhost dev mode (the API on
+// port 8000). Empty means same-origin: /api/... on this site, proxied by the Next server
+// to API_INTERNAL_URL (app/api/[...path]/route.ts). The production image builds with it
+// empty, so production needs no CORS. Inlined at build time.
+export const API = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
 // All APIs share the same revocable HTTP-only session cookie. A custom request
 // header protects state-changing endpoints against cross-site form requests.
@@ -12,7 +16,7 @@ async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> 
     return await fetch(url, { ...init, headers, credentials: "include", cache: "no-store" });
   } catch {
     // fetch only rejects when no answer came back: offline, server down, or dropped mid-request.
-    throw new ApiError("Couldn't reach the TicketFlow server. Check your connection and try again.", "network");
+    throw new ApiError("Couldn't reach the Quarvera server. Check your connection and try again.", "network");
   }
 }
 
@@ -20,7 +24,8 @@ export type Role = "owner" | "manager" | "clerk" | "viewer";
 export type Permission =
   | "records.read" | "tickets.upload" | "tickets.edit" | "tickets.flag" | "tickets.verify"
   | "tickets.skip" | "tickets.price_override" | "projects.manage" | "pricing.manage"
-  | "invoices.manage" | "team.manage" | "scans.resolve" | "scans.confirm_blank" | "system.read";
+  | "invoices.manage" | "team.manage" | "scans.resolve" | "scans.confirm_blank" | "system.read"
+  | "usage.read" | "trucking.edit" | "trucking.approve";
 export type Account = {
   id: number;
   username: string;
@@ -81,9 +86,21 @@ export type Ticket = {
   ticket_number: string | null;
   delivery_date: string | null;
   material_type: string | null;
-  tonnage: string | null; // decimal string from the API; never parsed to float for money math
+  tonnage: string | null; // decimal string from the API; never parsed to float for money math. The quantity, in `unit`.
+  /** ton | cy | load | each | gal. Pounds are converted to tons on save; the pounds stay in source_quantity. */
+  unit?: string;
+  source_quantity?: string | null;
+  source_unit?: string | null;
+  gross_weight?: string | null;
+  tare_weight?: string | null;
+  weight_unit?: string | null;
   supplier: string | null;
   job_location: string | null;
+  hauler_id?: number | null;
+  truck_number?: string | null;
+  haul_billing?: string | null;
+  haul_unit_rate?: string | null;
+  haul_cost?: string | null;
   flags: string[];
   status: "needs_review" | "verified" | "flagged" | "skipped" | "failed";
   /** Why the ticket number may really be the job, PO or truck number. Never blocks approval. */
@@ -95,7 +112,7 @@ export type Ticket = {
   unit_price_override: string | null;
   price_snapshot_state: "pending" | "priced" | "unpriced" | null;
   unit_price: string | null;
-  price_source: "rate" | "override" | null;
+  price_source: "project_rate" | "rate" | "override" | null;
   cost: string | null;
   duplicates: string[];
   pricing_notes: string[];
@@ -123,7 +140,22 @@ export async function getTicketHistory(id: number): Promise<HistoryEntry[]> {
 }
 export type Supplier = { id: number; name: string; contact: string | null };
 export type Material = { id: number; name: string; unit: string };
-export type Rate = { id: number; supplier_id: number; material_id: number; unit_price: string };
+// project_id null: company-wide. effective_from null: no start date (YYYY-MM-DD otherwise).
+export type Rate = { id: number; supplier_id: number; material_id: number; unit_price: string; project_id: number | null; effective_from: string | null; effective_to?: string | null; freight?: "included" | "separate" | null;
+  /** What the price is per: ton | cy | load | each | gal. It prices only deliveries in the same unit. */
+  unit?: string };
+// effective_to: the last day the price is valid (a quote's expiry). Left out or null: open-ended.
+export type RateScope = { project_id: number | null; effective_from: string | null; effective_to?: string | null };
+export type TimelineSegment = { rate_id: number; price: string; from: string | null; to: string | null; declared_to: string | null; state: "past" | "current" | "future" };
+export type RateTimeline = {
+  today: string;
+  pairs: { supplier: string; material: string; waiting_unpriced: number; warnings: number;
+    scopes: { project_id: number | null; project: string | null; label: string; segments: TimelineSegment[];
+      warnings: { kind: "overlap" | "gap" | "expired" | "expiring"; text: string }[] }[] }[];
+};
+export async function getRateTimeline(): Promise<RateTimeline> {
+  return (await check(await apiFetch(`${API}/api/rates/timeline`))).json();
+}
 
 /** An API refusal. `code` is set when the UI should react, not just show text. */
 export class ApiError extends Error {
@@ -152,7 +184,7 @@ export function describeFailure(error: unknown, noun: string, savedFirst = false
   const typed = savedFirst ? "" : " What you typed is still here.";
   const reference = api.reference;
   if (api.code === "network") {
-    return { message: `${start} may not have gone through, because TicketFlow couldn't reach the server. Check your connection, then try again.${typed}`, canRetry: true };
+    return { message: `${start} may not have gone through, because Quarvera couldn't reach the server. Check your connection, then try again.${typed}`, canRetry: true };
   }
   if (api.status === 401) {
     return { message: `${start} did not go through, because you've been signed out. Sign in again and reopen this ticket.${savedFirst ? "" : " What you typed is kept on this computer."}`, canRetry: false, signIn: true };
@@ -166,7 +198,7 @@ export function describeFailure(error: unknown, noun: string, savedFirst = false
     return { message: `${start} did not go through, because the server is busy or temporarily unavailable. Try again ${wait}.${typed}`, reference, canRetry: true };
   }
   if (api.status !== undefined && api.status >= 500) {
-    return { message: `${start} did not go through, because something went wrong on the server. Try again; if it keeps happening, quote the reference to whoever looks after TicketFlow.${typed}`, reference, canRetry: true };
+    return { message: `${start} did not go through, because something went wrong on the server. Try again; if it keeps happening, quote the reference to whoever looks after Quarvera.${typed}`, reference, canRetry: true };
   }
   // A refusal the server explained: trying the same thing again won't change the answer.
   return { message: api.message, canRetry: false };
@@ -274,7 +306,7 @@ export async function getTickets(batchId: number): Promise<Ticket[]> {
   return (await check(await apiFetch(`${API}/api/batches/${batchId}/tickets`))).json();
 }
 
-export async function patchTicket(id: number, body: Partial<Record<string, string | null>>, revision?: string): Promise<Ticket> {
+export async function patchTicket(id: number, body: Partial<Record<string, string | number | null>>, revision?: string): Promise<Ticket> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (revision) headers["If-Match"] = revision;
   return (
@@ -344,11 +376,11 @@ export async function getOnboarding(): Promise<Onboarding> {
   return (await check(await apiFetch(`${API}/api/onboarding`))).json();
 }
 export type RateSheetPlan = {
-  applied: boolean; adds: number; changes: number; unchanged: number; new_suppliers: string[]; new_materials: string[];
+  applied: boolean; adds: number; changes: number; unchanged: number; new_suppliers: string[]; new_materials: string[]; scope: string;
   plan: { line: number; supplier: string; material: string; price: string; old_price: string | null; action: "add" | "change" | "unchanged"; new_supplier: boolean; new_material: boolean }[];
 };
-export async function importRateSheet(text: string, apply: boolean): Promise<RateSheetPlan> {
-  return (await check(await apiFetch(`${API}/api/rates/import`, json("POST", { text, apply })))).json();
+export async function importRateSheet(text: string, apply: boolean, scope: RateScope = { project_id: null, effective_from: null }): Promise<RateSheetPlan> {
+  return (await check(await apiFetch(`${API}/api/rates/import`, json("POST", { text, apply, ...scope })))).json();
 }
 export async function getStatus(): Promise<{ extraction_configured: boolean; model: string; review_timing_enabled?: boolean; worker_running?: boolean }> {
   return (await check(await apiFetch(`${API}/api/status`))).json();
@@ -362,20 +394,23 @@ export async function listMaterials(): Promise<Material[]> {
 export async function listRates(): Promise<Rate[]> {
   return (await check(await apiFetch(`${API}/api/rates`))).json();
 }
-export async function createSupplier(name: string) {
-  await check(await apiFetch(`${API}/api/suppliers`, json("POST", { name })));
+export async function createSupplier(name: string, contact?: string) {
+  await check(await apiFetch(`${API}/api/suppliers`, json("POST", { name, ...(contact ? { contact } : {}) })));
 }
 export async function createMaterial(name: string) {
   await check(await apiFetch(`${API}/api/materials`, json("POST", { name })));
 }
-export async function saveRate(supplier_id: number, material_id: number, unit_price: string) {
-  await check(await apiFetch(`${API}/api/rates`, json("PUT", { supplier_id, material_id, unit_price })));
+export async function saveRate(supplier_id: number, material_id: number, unit_price: string, scope: RateScope = { project_id: null, effective_from: null },
+  freight?: "included" | "separate" | null, unit?: string) {
+  await check(await apiFetch(`${API}/api/rates`, json("PUT", { supplier_id, material_id, unit_price, ...scope, ...(freight !== undefined ? { freight } : {}),
+    ...(unit ? { unit } : {}) })));
 }
 export type PricingEventRow = {
   id: number;
-  action: "supplier_added" | "supplier_removed" | "material_added" | "material_removed" | "rate_set" | "rate_changed" | "rate_removed";
+  action: "supplier_added" | "supplier_removed" | "material_added" | "material_removed" | "rate_set" | "rate_changed" | "rate_validity_changed" | "rate_removed" | "freight_changed" | "unit_changed";
   supplier: string | null; material: string | null;
   old: string | null; new: string | null; // decimal strings, never parsed for money math
+  scope: string | null; // which rate: "Company-wide", or a project and start date
   at: string; actor: string | null;
 };
 export type NameAliasRow = {
@@ -408,8 +443,58 @@ const qs = (f: Filters) => {
 export async function listProjects(includeArchived = false): Promise<Project[]> {
   return (await check(await apiFetch(`${API}/api/projects?include_archived=${includeArchived}`))).json();
 }
-export async function createProject(body: { code: string; name: string; job_location?: string; description?: string }) {
-  await check(await apiFetch(`${API}/api/projects`, json("POST", body)));
+export async function createProject(body: { code: string; name: string; job_location?: string; description?: string }): Promise<Project> {
+  return (await check(await apiFetch(`${API}/api/projects`, json("POST", body)))).json();
+}
+/** A project with what it holds. Costs are approved figures only; `unpriced_tickets` are approved with no rate. */
+export type ProjectSummary = Project & {
+  created_at: string; tickets: number; open_tickets: number; open_shifts: number; verified_tickets: number;
+  verified_tons: string; material_cost: string; unpriced_tickets: number; trucking_cost: string; verified_cost: string;
+  last_activity: string | null;
+  /** Approved quantities that aren't tons, each in its own unit. */
+  other_units?: OtherUnit[];
+};
+export type QueueKind = "tickets" | "failed_files" | "truck_shifts" | "invoice_lines";
+export type QueueItem = {
+  kind: QueueKind; id: number; title: string; detail: string; count: number; attention: boolean;
+  project: { id: number; code: string; name: string } | null; created_at: string | null; href: string;
+};
+export type ReviewQueue = { summary: Record<QueueKind | "total", number>; items: QueueItem[] };
+/** What's waiting for a person, oldest first. Each item links to where the work is done. */
+export async function getReviewQueue(projectId?: string, kind?: QueueKind): Promise<ReviewQueue> {
+  const params = new URLSearchParams();
+  if (projectId) params.set("project_id", projectId);
+  if (kind) params.set("kind", kind);
+  const query = params.toString();
+  return (await check(await apiFetch(`${API}/api/review-queue${query ? `?${query}` : ""}`))).json();
+}
+export type CostRow = { name: string; tickets: number; tons: string; cost: string; unpriced: number; other_units?: OtherUnit[] };
+export type HaulerCost = { name: string; shifts: number; hours: string; cost: string; loads: number; per_hour: string | null; deliveries?: number };
+export type ProjectCost = { id: number; code: string; name: string; status: string; tickets: number; tons: string; material: string; unpriced: number; hours: string; trucking: string; total: string; other_units?: OtherUnit[] };
+/** `tons` is the quantity in `unit`: a price per ton and per cubic yard are never averaged together. */
+export type UnitPrice = { supplier: string; material: string; unit?: string; tons: string; cost: string; average: string; low: string | null; high: string | null };
+export type PeriodRow = { period: string; tickets: number; tons: string; material: string; unpriced: number; hours: string; trucking: string; loads: number; total: string };
+/** Approved figures only. `unpriced` counts approved tickets with no rate: their cost is missing, not zero. */
+export type CostReport = {
+  period: "day" | "week" | "month"; date_from: string | null; date_to: string | null;
+  material: { tickets: number; tons: string; cost: string; unpriced: number; waiting: number; other_units?: OtherUnit[]; undated: { tickets: number; tons: string; cost: string; unpriced: number };
+    by_material: CostRow[]; by_supplier: CostRow[] };
+  trucking: { shifts: number; hours: string; cost: string; loads: number; by_hauler: HaulerCost[]; billing_methods: { method: string; cost: string }[] };
+  costs: { material: string; trucking: string; total: string; complete: boolean; unpriced: number };
+  by_period: PeriodRow[]; by_project: ProjectCost[]; unit_prices: UnitPrice[];
+  invoices: { invoices: number; billed: string; matched: number; with_differences: number; incomplete: number; difference: string; totals_only: number; rows: RegisterInvoice[] };
+};
+export type CostReportQuery = { project_id?: string; date_from?: string; date_to?: string; period: "day" | "week" | "month" };
+const reportParams = (q: CostReportQuery) => new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
+export async function getCostReport(q: CostReportQuery): Promise<CostReport> {
+  return (await check(await apiFetch(`${API}/api/reports/summary?${reportParams(q)}`))).json();
+}
+export const costReportXlsxUrl = (q: CostReportQuery) => `${API}/api/reports/summary.xlsx?${reportParams(q)}`;
+export async function getProjectDirectory(): Promise<ProjectSummary[]> {
+  return (await check(await apiFetch(`${API}/api/projects/directory`))).json();
+}
+export async function updateProject(id: number, body: { name?: string; job_location?: string | null; description?: string | null }): Promise<Project> {
+  return (await check(await apiFetch(`${API}/api/projects/${id}`, json("PATCH", body)))).json();
 }
 export async function setProjectStatus(id: number, status: "active" | "archived") {
   await check(await apiFetch(`${API}/api/projects/${id}`, json("PATCH", { status })));
@@ -429,7 +514,7 @@ export const recordsExportUrl = (f: Filters, format: "xlsx" | "csv" = "xlsx", co
 export type RecordsSort = "date" | "ticket_number" | "tons" | "supplier" | "material" | "status" | "job";
 export type RecordsPage = {
   rows: Ticket[]; total: number; page: number; page_size: number;
-  summary: { records: number; by_status: Record<string, number>; verified_tons: string; verified_cost: string; verified_unpriced: number };
+  summary: { records: number; by_status: Record<string, number>; verified_tons: string; verified_cost: string; verified_unpriced: number; other_units?: OtherUnit[] };
 };
 export async function searchRecords(f: Filters, options: { page: number; pageSize: number; sort: RecordsSort; direction: "asc" | "desc" }): Promise<RecordsPage> {
   const params = new URLSearchParams();
@@ -502,11 +587,12 @@ const missingEndpoint = (error: unknown) => error instanceof ApiError && error.s
 export type UnbilledRow = {
   ticket_id: number; batch_id: number; ticket_number: string | null; delivery_date: string | null;
   supplier: string | null; material: string | null; tons: string | null; cost: string | null;
+  unit?: string; // what `tons` is in
 };
-export type UnbilledGap = { supplier: string; material: string; date_from: string; date_to: string; tickets: number; tons: string };
+export type UnbilledGap = { supplier: string; material: string; date_from: string; date_to: string; tickets: number; tons: string; unit?: string };
 export type UnbilledReport = {
   project: { id: number; code: string; name: string };
-  total_tickets: number; total_tons: string; total_cost: string | null;
+  total_tickets: number; total_tons: string; total_cost: string | null; other_units?: OtherUnit[];
   rows: UnbilledRow[]; truncated: boolean; gaps: UnbilledGap[];
 };
 /** Null when this server doesn't offer the check yet. */
@@ -557,6 +643,8 @@ export type Dashboard = {
   failed?: number;
   projects?: { id: number; code: string; name: string; tickets: number; open: number; verified_tons: string; last_upload: string | null }[];
   activity?: { at: string; action: "approved" | "flagged" | "skipped"; ticket_id: number; ticket_number: string | null; batch_id: number; by: string | null }[];
+  // Approved hourly trucking, apart from material cost. Per project through each shift's allocations.
+  hauling?: { approved_cost: string; approved_hours: string; approved_with_material: string; awaiting_approval: number; disputed: number };
 };
 export async function getDashboard(projectId?: string): Promise<Dashboard> {
   return (await check(await apiFetch(`${API}/api/dashboard${projectId ? `?project_id=${projectId}` : ""}`))).json();
@@ -572,7 +660,9 @@ export type InvoiceLineInput = {
   material_name: string;
   date_from: string;
   date_to: string;
-  billed_tons: string;
+  billed_tons: string; // the quantity, in `unit`
+  /** ton | cy | load | each | gal: compared only with deliveries measured in the same unit. */
+  unit?: string;
   billed_unit_price: string;
   billed_subtotal: string;
   // Optional: the invoice's ticket numbers, one per row, each optionally
@@ -627,6 +717,17 @@ export type InvoiceOverview = {
   by_supplier: { supplier: string; lines: number; billed: string; verified: string; lines_unresolved: number; open: number }[];
   exceptions: { kind: string; title: string; detail: string; line_ids: number[] }[];
 };
+/** One row per supplier or trucking invoice. `compared` is null while any part can't be priced. */
+export type RegisterInvoice = {
+  kind: "supplier" | "trucking"; id: number; invoice_number: string; company: string | null;
+  project: { id: number; code: string; name: string } | null; period_from: string; period_to: string; lines: number;
+  billed: string; compared: string | null; difference: string | null; status: "matched" | "discrepancy" | "incomplete";
+  ticket_level: boolean; has_document: boolean; href: string;
+};
+export type InvoiceRegister = { totals: { invoices: number; billed: string; with_differences: number; incomplete: number }; invoices: RegisterInvoice[] };
+export async function getInvoiceRegister(projectId?: string): Promise<InvoiceRegister> {
+  return (await check(await apiFetch(`${API}/api/invoice-comparisons/register${projectId ? `?project_id=${projectId}` : ""}`))).json();
+}
 export async function getInvoiceOverview(): Promise<InvoiceOverview> {
   return (await check(await apiFetch(API + "/api/invoice-comparisons/overview"))).json();
 }
@@ -740,7 +841,7 @@ export async function downloadInvoiceComparisonReport(id: number): Promise<void>
   try {
     const link = document.createElement("a");
     link.href = url;
-    link.download = "ticketflow-invoice-" + id + ".csv";
+    link.download = "quarvera-invoice-" + id + ".csv";
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -784,3 +885,215 @@ export async function resetTeamMemberPassword(id: number): Promise<IssuedPasswor
 export async function listAccountEvents(): Promise<AccountEventRow[]> {
   return (await check(await apiFetch(`${API}/api/team/events`))).json();
 }
+
+// ---------------------------------------------------------------- invoice exceptions center
+export type ExceptionCategory = "rate" | "quantity" | "duplicate" | "missing_ticket" | "not_invoiced" | "unmatched_line"
+  | "needs_review" | "invoice_arithmetic";
+export type ExceptionStatus = "open" | "investigating" | "disputed" | "recovered" | "resolved" | "dismissed";
+export type ExceptionSeverity = "high" | "medium" | "low";
+// Money and tons are decimal strings from the server: shown, never added up here.
+export type BillingException = {
+  key: string; category: ExceptionCategory; category_label: string; severity: ExceptionSeverity;
+  title: string; explanation: string; project_id: number | null; project: string | null;
+  supplier: string; material: string | null; invoice_numbers: string[]; line_ids: number[];
+  ticket_number: string | null; ticket_ids: number[]; billed_tons: string | null; approved_tons: string | null;
+  amount: string | null; line_billed: string | null; line_approved: string | null;
+  unbilled_tickets: number | null; detected: boolean; shift_id?: number | null; hauling_invoice_id?: number | null;
+  status: ExceptionStatus; assignee_user_id: number | null; assignee: string | null;
+  recovered_amount: string | null; note: string | null; revision: string; updated_at: string | null; updated_by: string | null;
+  // Closed by a person, then its figures changed: it needs a person again. Their status is kept.
+  changed_since_closed: boolean; needs_attention: boolean;
+};
+export type ExceptionsSummary = {
+  open: number; by_category: Record<ExceptionCategory, number>; by_severity: Record<ExceptionSeverity, number>;
+  potential_overcharge: string; billed_below_approved: string; disputed_amount: string; recovered: string;
+  money_unknown: number; unassigned: number; changed_since_closed: number;
+};
+export type ClearedException = { key: string; title: string; status: ExceptionStatus; recovered_amount: string | null; note: string | null; assignee: string | null; updated_at: string };
+export type ExceptionsPage = {
+  summary: ExceptionsSummary; items: BillingException[]; cleared: ClearedException[];
+  categories: Record<ExceptionCategory, string>; people: { id: number; name: string }[];
+  projects: { id: number; code: string }[]; can_manage: boolean; note: string;
+};
+export type ExceptionFilters = { project_id?: string; category?: string; severity?: string; status?: string; assignee?: string; supplier?: string };
+export type ExceptionEventRow = { field: string; old: string | null; new: string | null; at: string; actor: string | null };
+
+const query = (filters: Record<string, string | undefined>) => {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+  const text = params.toString();
+  return text ? `?${text}` : "";
+};
+
+export async function listExceptions(filters: ExceptionFilters = {}): Promise<ExceptionsPage> {
+  return (await check(await apiFetch(`${API}/api/exceptions${query(filters)}`))).json();
+}
+export async function reviewException(key: string, revision: string, changes: {
+  status?: ExceptionStatus; assignee_user_id?: number | null; recovered_amount?: string; note?: string;
+}): Promise<BillingException> {
+  const init = json("POST", { key, ...changes });
+  (init.headers as Record<string, string>)["If-Match"] = revision;
+  return (await check(await apiFetch(`${API}/api/exceptions/review`, init))).json();
+}
+export async function exceptionHistory(key: string): Promise<ExceptionEventRow[]> {
+  return (await check(await apiFetch(`${API}/api/exceptions/history${query({ key })}`))).json();
+}
+export const exceptionsCsvUrl = (filters: ExceptionFilters = {}) => `${API}/api/exceptions.csv${query({ project_id: filters.project_id, status: filters.status })}`;
+
+export type RatePreview = {
+  scope: string; tickets: number; newly_priced: number; cost_change: string; truncated: boolean; note: string;
+  rows: { ticket_id: number; batch_id: number; ticket_number: string | null; delivery_date: string | null; project: string | null;
+    tons: string | null; price_now: string | null; price_after: string | null; cost_change: string | null }[];
+};
+export async function previewRate(supplier_id: number, material_id: number, unit_price: string, scope: RateScope): Promise<RatePreview> {
+  return (await check(await apiFetch(`${API}/api/rates/preview`, json("POST", { supplier_id, material_id, unit_price, ...scope })))).json();
+}
+
+// ---------------------------------------------------------------- hourly trucking
+// Hours and money are decimal strings from the server: shown, never added up here.
+export const EQUIPMENT_LABEL: Record<string, string> = {
+  tandem: "Tandem", tri_axle: "Tri-axle", quad_axle: "Quad-axle", semi_end_dump: "Semi end dump", belly_dump: "Belly dump", other: "Other",
+};
+export type HaulerRow = { id: number; name: string; contact: string | null; trucks: { id: number; identifier: string; equipment_type: string; active: boolean }[] };
+export type HaulingRate = {
+  id: number; hauler_id: number; project_id: number | null; equipment_type: string | null;
+  billing_method?: "hourly" | "per_ton" | "per_load"; hourly_rate: string | null; unit_rate?: string | null;
+  minimum_hours: string | null; standby_rate: string | null; effective_from: string | null; effective_to: string | null;
+  billing_increment: string | null; increment_rounding: "up" | "nearest" | null;
+};
+export type TruckShift = {
+  id: number; revision: string; status: "needs_review" | "approved" | "disputed";
+  project_id: number; project: string | null; work_date: string; truck_id: number; truck: string; equipment_type: string;
+  hauler_id: number; hauler: string; driver_name: string | null; start_at: string; end_at: string;
+  unpaid_break_minutes: number; standby_hours: string; claimed_hours: string | null; loads: number | null;
+  field_signoff: string | null; cost_code: string | null; notes: string | null;
+  on_site_hours: string | null; billed_time_hours?: string | null; work_hours: string | null;
+  source?: "manual" | "extracted"; timesheet?: { name: string } | null;
+  rate: { id: number; hourly_rate: string; standby_rate: string | null; minimum_hours: string | null } | null;
+  cost_lines: { label: string; hours: string; rate: string; amount: string }[];
+  cost: string | null; cost_is_locked: boolean;
+  approved: { work_hours: string; standby_hours: string; billable_hours: string; hourly_rate: string; standby_rate: string | null;
+    minimum_hours: string | null; by: string | null; at: string } | null;
+  flags: string[];
+  deliveries: { count: number; tons: string | null; ticket_ids: number[]; cost_per_ton: string | null };
+};
+export type ShiftsPage = {
+  shifts: TruckShift[]; truncated: boolean;
+  summary: { shifts: number; awaiting_approval: number; disputed: number; approved_hours: string; approved_cost: string; loads: number; with_flags: number };
+};
+export type ShiftInput = {
+  project_id: number; truck_id: number; start_at: string; end_at: string; unpaid_break_minutes: number; standby_hours: string;
+  claimed_hours: string | null; loads: number | null; driver_name: string | null; field_signoff: string | null;
+  cost_code: string | null; notes: string | null;
+};
+export type ShiftFilters = { project_id?: string; hauler_id?: string; status?: string; date_from?: string; date_to?: string };
+
+const withRevision = (init: RequestInit, revision: string): RequestInit => {
+  (init.headers as Record<string, string>)["If-Match"] = revision;
+  return init;
+};
+export async function listHaulers(): Promise<HaulerRow[]> {
+  return (await check(await apiFetch(`${API}/api/haulers`))).json();
+}
+export async function createHauler(name: string, contact?: string): Promise<void> {
+  await check(await apiFetch(`${API}/api/haulers`, json("POST", { name, ...(contact ? { contact } : {}) })));
+}
+export async function createTruck(hauler_id: number, identifier: string, equipment_type: string): Promise<void> {
+  await check(await apiFetch(`${API}/api/trucks`, json("POST", { hauler_id, identifier, equipment_type })));
+}
+export async function listHaulingRates(): Promise<HaulingRate[]> {
+  return (await check(await apiFetch(`${API}/api/hauling-rates`))).json();
+}
+export async function createHaulingRate(body: Omit<HaulingRate, "id">): Promise<void> {
+  await check(await apiFetch(`${API}/api/hauling-rates`, json("POST", body)));
+}
+export async function deleteHaulingRate(id: number): Promise<void> {
+  await check(await apiFetch(`${API}/api/hauling-rates/${id}`, { method: "DELETE" }));
+}
+export async function listShifts(filters: ShiftFilters = {}): Promise<ShiftsPage> {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([k, v]) => v && params.set(k, v));
+  return (await check(await apiFetch(`${API}/api/truck-shifts${params.toString() ? "?" + params : ""}`))).json();
+}
+export async function createShift(body: ShiftInput): Promise<TruckShift> {
+  return (await check(await apiFetch(`${API}/api/truck-shifts`, json("POST", body)))).json();
+}
+export async function editShift(id: number, revision: string, body: ShiftInput): Promise<TruckShift> {
+  return (await check(await apiFetch(`${API}/api/truck-shifts/${id}`, withRevision(json("PUT", body), revision)))).json();
+}
+export async function approveShift(id: number, revision: string, body: {
+  work_hours: string; standby_hours: string; allocations?: { project_id: number; cost_code: string | null; hours: string }[];
+}): Promise<TruckShift> {
+  return (await check(await apiFetch(`${API}/api/truck-shifts/${id}/approve`, withRevision(json("POST", body), revision)))).json();
+}
+export async function reopenShift(id: number, revision: string, reason: string): Promise<TruckShift> {
+  return (await check(await apiFetch(`${API}/api/truck-shifts/${id}/reopen`, withRevision(json("POST", { reason }), revision)))).json();
+}
+export async function linkShiftDeliveries(id: number, ticket_ids: number[]): Promise<TruckShift> {
+  return (await check(await apiFetch(`${API}/api/truck-shifts/${id}/deliveries`, json("PUT", { ticket_ids })))).json();
+}
+export async function shiftHistory(id: number): Promise<{ field: string; old: string | null; new: string | null; at: string; actor: string | null }[]> {
+  return (await check(await apiFetch(`${API}/api/truck-shifts/${id}/history`))).json();
+}
+
+export async function disputeShift(id: number, revision: string, status: "disputed" | "needs_review", reason: string): Promise<TruckShift> {
+  return (await check(await apiFetch(`${API}/api/truck-shifts/${id}/dispute`, withRevision(json("POST", { status, reason }), revision)))).json();
+}
+async function upload(url: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return (await check(await apiFetch(url, { method: "POST", body: form }))).json();
+}
+export const attachTimesheet = (id: number, file: File): Promise<TruckShift> => upload(`${API}/api/truck-shifts/${id}/timesheet`, file);
+export const timesheetUrl = (id: number) => `${API}/api/truck-shifts/${id}/timesheet`;
+
+export type HaulingInvoiceLine = {
+  line_no?: number; kind: "hours" | "standby" | "minimum" | "fee" | "credit" | "tons" | "loads"; truck_identifier: string | null; work_date: string | null;
+  hours: string | null; rate: string | null; amount: string; description: string | null;
+  /** Tons or loads billed, and the ticket numbers the line lists (per ton or per load). */
+  quantity?: string | null; tickets?: string | null;
+  /** The shift a person chose when the line matched more than one. */
+  chosen_shift_id?: number | null;
+  result?: "matched" | "differs" | "repeat" | "no_shift" | "no_delivery" | "not_approved" | "ambiguous" | "fee" | "credit" | null;
+  shift_id?: number | null; supported?: string | null; difference?: string | null;
+  ticket_ids?: number[]; candidates?: { id: number; truck: string; hours: string | null; project: string | null }[];
+};
+export type HaulingInvoice = {
+  id: number; revision: string; hauler_id: number; hauler: string | null; project_id: number | null; project: string | null;
+  invoice_number: string; invoice_date: string | null; period_from: string; period_to: string; document: { name: string } | null;
+  billed: string; supported: string | null; difference: string | null; exceptions: number; unbilled_in_period?: number; lines: HaulingInvoiceLine[];
+};
+export type HaulingInvoiceInput = Pick<HaulingInvoice, "hauler_id" | "project_id" | "invoice_number" | "invoice_date" | "period_from" | "period_to"> & {
+  lines: HaulingInvoiceLine[];
+};
+export async function listHaulingInvoices(): Promise<HaulingInvoice[]> {
+  return (await check(await apiFetch(`${API}/api/hauling-invoices`))).json();
+}
+export async function saveHaulingInvoice(body: HaulingInvoiceInput, existing?: { id: number; revision: string }): Promise<HaulingInvoice> {
+  const init = json(existing ? "PUT" : "POST", body);
+  return (await check(await apiFetch(`${API}/api/hauling-invoices${existing ? "/" + existing.id : ""}`, existing ? withRevision(init, existing.revision) : init))).json();
+}
+export const attachHaulingInvoice = (id: number, file: File): Promise<HaulingInvoice> => upload(`${API}/api/hauling-invoices/${id}/document`, file);
+export const haulingInvoiceUrl = (id: number) => `${API}/api/hauling-invoices/${id}/document`;
+
+/** The billing units a quantity can be in (backend/app/services/units.py). Never converted into each other. */
+export const UNIT_LABEL: Record<string, { short: string; long: string; per: string }> = {
+  ton: { short: "t", long: "tons", per: "ton" },
+  cy: { short: "CY", long: "cubic yards", per: "cubic yard" },
+  load: { short: "loads", long: "loads", per: "load" },
+  each: { short: "ea", long: "each", per: "each" },
+  gal: { short: "gal", long: "gallons", per: "gallon" },
+};
+export type OtherUnit = { unit: string; quantity: string; tickets: number };
+/** "12 CY · 3 loads": approved quantities that aren't tons, each in its own unit. */
+export function otherUnitsText(other: OtherUnit[] | undefined): string {
+  return (other ?? []).map((o) => `${Number(o.quantity).toLocaleString(undefined, { maximumFractionDigits: 3 })} ${UNIT_LABEL[o.unit]?.short ?? o.unit}`).join(" · ");
+}
+/** "25 t · 12 CY": tons, then any other units, never added together. Tons are left out only when there are none and other units exist. */
+export function quantityText(tons: string | number, other?: OtherUnit[]): string {
+  const t = Number(tons);
+  const rest = otherUnitsText(other);
+  return [...(t || !rest ? [`${t.toLocaleString(undefined, { maximumFractionDigits: 3 })} t`] : []), ...(rest ? [rest] : [])].join(" · ");
+}
+/** " CY" after a quantity that isn't in tons; nothing for tons. */
+export const unitSuffix = (unit?: string | null) => (unit && unit !== "ton" ? ` ${UNIT_LABEL[unit]?.short ?? unit}` : "");

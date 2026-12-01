@@ -25,4 +25,5 @@ backend/backups/
 frontend/tests/.flake-hunt/
 
 # Interview demo workspace (scripts/ibm_demo.py): its own database and files.
+# The interview demo workspace (scripts/ibm_demo.py on demo/ibm-interview): local only.
 backend/demo_workspace/

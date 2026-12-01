@@ -26,7 +26,9 @@ from app.auth import current_user
 from app.config import settings
 from app.db import engine_options, enforce_references, normalized_url
 from app.main import app
-from app.models import AccessRequest, Batch, LoginSession, Organization, Project, ReviewTiming, Ticket, UploadedFile, User
+from app.models import (
+    AccessRequest, Batch, ExtractionUsage, LoginSession, Organization, Project, ReviewTiming, Ticket, UploadedFile, User, WorkerHeartbeat,
+)
 from app.routers import api as api_module
 from scripts import migrate_sqlite_to_postgres as migrate
 
@@ -666,8 +668,34 @@ def build_fictional_business(url: str, storage: Path, monkeypatch) -> dict:
         assert client.post("/api/name-aliases", json={"kind": "supplier", "alias": "EA Inc", "target_id": supplier_id}).status_code == 201
         assert client.post("/api/saved-views", json={"name": "Our sheet", "filters": {"status": "verified"}, "columns": ["ticket_number", "tons"]}).status_code == 201
         assert client.post("/api/team/members", json={"username": "first-clerk", "display_name": "First Clerk", "role": "clerk"}).status_code == 201
+        hauler = client.post("/api/haulers", json={"name": "Fictional Hauling"}).json()["id"]
+        truck = client.post("/api/trucks", json={"hauler_id": hauler, "identifier": "T-7", "equipment_type": "quad_axle"}).json()["id"]
+        assert client.post("/api/hauling-rates", json={"hauler_id": hauler, "hourly_rate": "108.3333", "minimum_hours": "4",
+                                                       "standby_rate": "81.25"}).status_code == 201
+        shift = client.post("/api/truck-shifts", json={"project_id": project, "truck_id": truck, "start_at": "2026-09-10T21:15",
+                                                       "end_at": "2026-09-11T05:40", "unpaid_break_minutes": 25, "standby_hours": "0.75"}).json()
+        approved = client.post(f"/api/truck-shifts/{shift['id']}/approve", headers={"If-Match": shift["revision"]}, json={
+            "work_hours": "7.25", "standby_hours": "0.75", "allocations": [{"project_id": project, "hours": "5.33", "cost_code": "31-2300"},
+                                                                           {"project_id": other_project, "hours": "2.67"}]})
+        assert approved.status_code == 200, approved.text
+        hauling = client.post("/api/hauling-invoices", json={
+            "hauler_id": hauler, "project_id": project, "invoice_number": "FH-77", "period_from": "2026-09-01", "period_to": "2026-09-30",
+            "lines": [{"kind": "hours", "truck_identifier": "T-7", "work_date": "2026-09-10", "hours": "7.25", "rate": "110.00", "amount": "797.50"},
+                      {"kind": "fee", "amount": "41.17", "description": "Fuel surcharge"}]})
+        assert hauling.status_code == 201, hauling.text
+        assert client.post(f"/api/hauling-invoices/{hauling.json()['id']}/document",
+                           files={"file": ("FH-77.pdf", make_invoice_pdf(), "application/pdf")}).status_code == 200
+        assert client.post(f"/api/truck-shifts/{shift['id']}/timesheet",
+                           files={"file": ("sheet.pdf", make_invoice_pdf(), "application/pdf")}).status_code == 200
+        exception = client.get("/api/exceptions").json()["items"][0]
+        owned = client.post("/api/exceptions/review", headers={"If-Match": exception["revision"]}, json={
+            "key": exception["key"], "status": "disputed", "assignee_user_id": ids["first_owner"], "note": "Sent to the supplier."})
+        assert owned.status_code == 200, owned.text
         with Session() as db:
             db.add(ReviewTiming(organization_id=ids["first"], batch_id=1, intake_mode="manual", seconds=Decimal("41.5"), fields_corrected=2))
+            db.add(ExtractionUsage(organization_id=ids["first"], batch_id=1, ticket_id=1, model="stand-in-model", attempts=2,
+                                   prompt_tokens=1000, output_tokens=100, thinking_tokens=None, seconds=Decimal("1.234"), outcome="ok"))
+            db.add(WorkerHeartbeat(id="fictional-worker", host="fictional-host", pid=1, mode="database", current_job_id=None))
             db.commit()
 
         act_as(ids["second"], ids["second_owner"])
@@ -698,6 +726,9 @@ def company_answers(client, ids: dict) -> dict:
             "invoice_lines": lines,
             "invoice_line_details": {line["id"]: client.get(f"/api/invoice-comparisons/{line['id']}").json() for line in lines},
             "invoice_overview": client.get("/api/invoice-comparisons/overview").json(),
+            "exceptions": client.get("/api/exceptions", params={"status": "all"}).json(),
+            "truck_shifts": client.get("/api/truck-shifts").json(),
+            "hauling_invoices": client.get("/api/hauling-invoices").json(),
             "records": records,
             "audit": {row["id"]: client.get(f"/api/tickets/{row['id']}/audit").json() for row in records["rows"]},
             "pricing_history": client.get("/api/pricing/history").json(),
