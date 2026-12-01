@@ -291,3 +291,62 @@ html:has(.qs) { scroll-behavior: smooth; scroll-padding-top: 88px; }
 .qs-demo-points li::before { content: ""; position: absolute; top: 8px; left: 2px; width: 12px; height: 7px; border-bottom: 2.2px solid var(--qs-orange); border-left: 2.2px solid var(--qs-orange); transform: rotate(-45deg); }
 .qs-demo-privacy { color: var(--qs-muted); font-size: 13px; text-align: center; }
 @media (min-width: 1081px) { .qs-demo-row { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); } }
+
+/* Product film (navy band after the hero) */
+.qs-film { padding: 104px 0 96px; background: radial-gradient(900px 420px at 50% 0%, rgba(217, 104, 26, .12), transparent 70%), var(--qs-navy); color: white; }
+.qs-film-head { max-width: 760px; margin-inline: auto; text-align: center; }
+.qs-film-head h2 { margin-top: 16px; }
+.qs-film-head > p:last-child { margin-top: 18px; color: var(--qs-on-navy); font-size: 18px; line-height: 1.6; }
+.qs-film-player { max-width: 1040px; margin: 52px auto 0; }
+.qs-film-screen { position: relative; overflow: hidden; aspect-ratio: 16 / 9; border-radius: 14px; background: #0a141d; box-shadow: 0 0 0 1px rgba(255, 255, 255, .1), 0 40px 90px -40px rgba(0, 0, 0, .8); }
+.qs-film-screen video { position: absolute; inset: 0; width: 100%; height: 100%; background: #0a141d; }
+.qs-film-poster { position: absolute; inset: 0; display: block; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+.qs-film-poster img { width: 100%; height: 100%; object-fit: cover; transition: transform .5s ease, filter .3s ease; }
+.qs-film-poster::after { content: ""; position: absolute; inset: 0; background: radial-gradient(closest-side at 50% 50%, rgba(14, 27, 39, .55), rgba(14, 27, 39, .18) 70%, rgba(14, 27, 39, .08)); transition: opacity .3s ease; }
+.qs-film-poster:hover img { transform: scale(1.015); }
+.qs-film-play { position: absolute; z-index: 1; top: 50%; left: 50%; display: inline-flex; align-items: center; gap: 16px; padding: 10px 26px 10px 10px; border-radius: 999px; background: rgba(14, 27, 39, .86); color: white; text-align: left; transform: translate(-50%, -50%); box-shadow: 0 20px 44px -16px rgba(0, 0, 0, .7); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: transform .2s ease, background-color .2s ease; }
+.qs-film-poster:hover .qs-film-play { background: rgba(14, 27, 39, .94); transform: translate(-50%, -50%) scale(1.04); }
+.qs-film-play-disc { display: grid; place-items: center; width: 60px; height: 60px; padding-left: 4px; border-radius: 50%; background: var(--qs-orange); box-shadow: 0 0 0 6px rgba(217, 104, 26, .25); }
+.qs-film-play-text { display: flex; flex-direction: column; gap: 3px; font-family: var(--qs-display); font-size: 22px; font-weight: 600; line-height: 1; }
+.qs-film-play-text small { color: var(--qs-on-navy); font-family: var(--qs-text); font-size: 13px; font-weight: 500; }
+.qs-film-play-text, .qs-film-play-text small { white-space: nowrap; }
+.qs-film-end { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; background: rgba(14, 27, 39, .92); text-align: center; animation: qs-film-in .35s ease both; }
+.qs-film-end-title { font-family: var(--qs-display); font-size: clamp(30px, 4vw, 46px); font-weight: 600; line-height: 1.04; }
+.qs-film-end-text { max-width: 520px; margin-top: 12px; color: var(--qs-on-navy); font-size: 16px; line-height: 1.55; }
+.qs-film-end-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px 22px; margin-top: 26px; }
+.qs-film-replay { padding: 10px 6px; border: 0; background: none; color: var(--qs-on-navy); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.qs-film-replay:hover { color: white; }
+@keyframes qs-film-in { from { opacity: 0; } }
+.qs-film-chapters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 18px; }
+.qs-film-chapters button { display: flex; flex-direction: column; gap: 4px; width: 100%; height: 100%; padding: 12px 14px 13px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 10px; background: rgba(255, 255, 255, .03); color: white; font: inherit; font-size: 14.5px; font-weight: 600; text-align: left; cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
+.qs-film-chapters button span { color: var(--qs-on-navy); font-family: var(--qs-mono); font-size: 12px; font-weight: 500; }
+.qs-film-chapters button:hover { border-color: rgba(255, 255, 255, .28); background: rgba(255, 255, 255, .06); }
+.qs-film-chapters button[aria-current] { border-color: #e07a35; background: rgba(217, 104, 26, .14); }
+.qs-film-chapters button[aria-current] span { color: #f0a274; }
+.qs-film-after { margin-top: 30px; color: var(--qs-on-navy); font-size: 15.5px; text-align: center; }
+.qs-film-after a { color: #f0a274; font-weight: 600; text-decoration: none; }
+.qs-film-after a:hover { color: white; }
+.qs-hero-actions .qs-btn-quiet svg { color: var(--qs-orange); }
+@media (max-width: 1080px) {
+  .qs-film-chapters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .qs-film { padding: 72px 0; }
+  .qs-film-head { text-align: left; }
+  .qs-film-head > p:last-child { font-size: 16.5px; }
+  .qs-film-player { margin-top: 36px; }
+  .qs-film-screen { aspect-ratio: 4 / 5; border-radius: 12px; }
+  .qs-film-play { padding: 8px 20px 8px 8px; gap: 12px; }
+  .qs-film-play-disc { width: 52px; height: 52px; }
+  .qs-film-play-text { font-size: 19px; }
+  .qs-film-end-text { font-size: 15px; }
+  .qs-film-chapters { display: flex; overflow-x: auto; gap: 8px; margin-inline: -20px; padding: 0 20px 4px; scroll-snap-type: x proximity; scrollbar-width: none; }
+  .qs-film-chapters::-webkit-scrollbar { display: none; }
+  .qs-film-chapters li { flex: none; scroll-snap-align: start; }
+  .qs-film-chapters button { flex-direction: row; align-items: baseline; gap: 8px; white-space: nowrap; padding: 10px 14px; }
+  .qs-film-after { text-align: left; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qs-film-poster img, .qs-film-play, .qs-film-chapters button { transition: none; }
+  .qs-film-end { animation: none; }
+}

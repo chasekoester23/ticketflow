@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { MARKETING, SiteFooter, SiteNav } from "../site-ui";
+import { FilmPlayer, WatchFilmButton } from "./film";
 
 export const metadata = {
   title: "Quarvera · Every delivery accounted for.",
@@ -93,7 +94,7 @@ export default function WelcomePage() {
           <p className="qs-hero-lead">Quarvera captures every delivery ticket, time sheet and invoice, has your team verify it, and shows you exactly what to question before you pay.</p>
           <div className="qs-hero-actions">
             <Link href="/demo" className="qs-btn qs-btn-primary">Request a demo</Link>
-            <a href="#platform" className="qs-btn qs-btn-quiet">See the platform</a>
+            <WatchFilmButton className="qs-btn qs-btn-quiet" />
           </div>
           <ul className="qs-hero-points">
             <li><Check />AI-powered document processing</li>
@@ -111,6 +112,18 @@ export default function WelcomePage() {
         <div className="qs-wrap">
           <p>Works with what you already receive</p>
           <ul>{SOURCES.map((s) => <li key={s}>{s}</li>)}</ul>
+        </div>
+      </section>
+
+      <section id="film" className="qs-film" aria-labelledby="film-title">
+        <div className="qs-wrap">
+          <header className="qs-film-head">
+            <p className="qs-eyebrow qs-eyebrow-dark">See it work · 1 minute</p>
+            <h2 id="film-title">From a handwritten ticket to a verified project cost.</h2>
+            <p>One delivery, start to finish: read by AI, checked by your team, priced at your agreed rate and counted in the project.</p>
+          </header>
+          <FilmPlayer />
+          <p className="qs-film-after">Want to see it on your own jobs? <Link href="/demo">Request a demo<span aria-hidden="true"> →</span></Link></p>
         </div>
       </section>
 
