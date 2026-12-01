@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from ..models import (
     Batch, InvoiceComparison, InvoiceTicketLink, ProcessingJob, ReviewTiming, ScanSlot, Ticket, UploadedFile, as_utc,
 )
+from .demo_extraction import is_simulated
 from .evaluation import FIELDS, DatasetError, _field_verdict, _normalize, _reference_is_valid
 
 CRITICAL = ("ticket_number", "tonnage")
@@ -158,7 +159,8 @@ def evaluate_workflow(db: Session, organization_id: int, batch_ids: list[int], t
             detection["crop_complete"] += label.crop_complete
         if not has_record:
             continue
-        raw = ticket.raw_extraction if isinstance(ticket.raw_extraction, dict) else None
+        # Prepared demo results (demo_extraction) are not model output, so they are never scored.
+        raw = ticket.raw_extraction if isinstance(ticket.raw_extraction, dict) and not is_simulated(ticket.raw_extraction) else None
         if raw is not None:
             raw_scored += 1
             verdicts = {f: _field_verdict(f, label.expected[f], raw.get(f)) for f in FIELDS}
@@ -225,7 +227,7 @@ def evaluate_workflow(db: Session, organization_id: int, batch_ids: list[int], t
                   "all_six_correct": all_six_final, "all_six_rate": _rate(all_six_final, final_scored),
                   "fields": _field_table(final_verdicts, final_scored)},
         "critical_errors": dict(sorted(critical.items())),
-        "corrections": {"approved_tickets_with_extraction": sum(1 for t in approved if isinstance(t.raw_extraction, dict)),
+        "corrections": {"approved_tickets_with_extraction": sum(1 for t in approved if isinstance(t.raw_extraction, dict) and not is_simulated(t.raw_extraction)),
                         "tickets_corrected": tickets_corrected, "by_field": {f: corrections[f] for f in FIELDS},
                         "effect": {k: correction_effect[k] for k in ("fixed", "broke", "still_wrong", "cosmetic")}},
         "review_time": {"samples": len(timings), "total_seconds": str(sum((t.seconds for t in timings), Decimal(0))),

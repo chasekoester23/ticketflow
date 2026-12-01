@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import Batch, Material, Supplier, Ticket, UploadedFile, normal_name
+from . import demo_extraction, scan_manifest, splitter, storage
 from . import scan_manifest, splitter, storage, usage
 from .extraction import ExtractionError, Extractor
 from .validation import compute_flags, parse_date, parse_tonnage
@@ -156,9 +157,13 @@ class _Reader:
         # Catalog spellings per company, read once per batch rather than once per ticket.
         self.catalogs: dict[int | None, dict[str, dict[str, str]]] = {}
 
-    def submit(self, state: _FileState, key, ticket: Ticket, is_new: bool, image) -> None:
+    def submit(self, state: _FileState, key, ticket: Ticket, is_new: bool, image, read=None) -> None:
+        """``read`` replaces the extractor for this crop (demo_extraction only)."""
         if self.extractor is None:
             raise RuntimeError("AI extraction requires a configured extractor")
+        read = read or self.extractor.extract
+        if self.pool is not None:
+            future = self.pool.submit(read, image)
         if self.allowance is not None and self.allowance <= 0:
             # Over the company's monthly limit: no call is made, and the ticket says why.
             future = Future()
@@ -168,7 +173,7 @@ class _Reader:
         else:
             future = Future()
             try:
-                future.set_result(self.extractor.extract(image))
+                future.set_result(read(image))
             except BaseException as exc:  # handed over exactly as a thread would
                 future.set_exception(exc)
         if self.allowance is not None:
@@ -346,8 +351,10 @@ def prepare_file(db: Session, reader: _Reader, file: UploadedFile, layout: str, 
     # Every slot in the file, and any ticket being read again, goes on record before
     # reading starts, so the page's "3 of 12 ready" counts the whole file from the start.
     db.commit()
+    # DEMO_MODE only, and only for the one designated scan: prepared values, marked simulated.
+    prepared = demo_extraction.prepared_reader(file)
     for key, ticket, is_new, image in to_read:
-        reader.submit(state, key, ticket, is_new, image)
+        reader.submit(state, key, ticket, is_new, image, read=prepared and prepared.reader_for(key))
     state.prepared = True
     finish_file(db, state)
     return state

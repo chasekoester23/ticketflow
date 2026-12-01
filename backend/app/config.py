@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # network or AI) or manual (no drafting). No AI invoice reader exists yet.
     invoice_extractor: str = "text_layer"
 
+    # Interview demo only: the one designated scan gets prepared, simulated results
+    # (app/services/demo_extraction.py). Development only; production refuses to start with it.
+    demo_mode: bool = False
+
     # Opt-in pilot measurement of review time. Off unless explicitly enabled.
     review_timing_enabled: bool = False
 
@@ -208,6 +212,8 @@ def configuration_problems(config: Settings) -> list[str]:
             problems.append("Production needs TRUSTED_HOSTS to list only the API's real hostnames, with no local addresses.")
         if config.enable_api_docs:
             problems.append("Production needs ENABLE_API_DOCS=false.")
+        if config.demo_mode:
+            problems.append("Production needs DEMO_MODE=false: demo mode serves prepared, simulated extraction results.")
         if config.app_origin is not None and not _exact_https_origin(config.app_origin):
             problems.append("Production needs APP_ORIGIN to be the exact https:// address people open, or unset.")
     problems += _proxy_problems(config)
