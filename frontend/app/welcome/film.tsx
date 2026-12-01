@@ -33,7 +33,7 @@ export function WatchFilmButton({ className = "" }: { className?: string }) {
     (document.querySelector(".qs-film-screen") ?? document.getElementById("film"))?.scrollIntoView({ behavior: "smooth", block: "center" });
     window.dispatchEvent(new Event(PLAY_EVENT));
   }}>
-    <PlayIcon size={18} />Watch the 1-minute film
+    <PlayIcon size={18} />Watch product overview
   </a>;
 }
 
