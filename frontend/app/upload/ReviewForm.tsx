@@ -509,7 +509,7 @@ export const ReviewForm = memo(function ReviewForm({
         {ticket.error && <p className="tf-alert tf-alert-bad">{ticket.error}</p>}
         {ticket.duplicates.length > 0 && <ul className="tf-alert tf-alert-bad">
           <li className="font-semibold">Possible duplicate</li>
-          {ticket.duplicates.map((d) => <li key={d}>{d}</li>)}
+          {ticket.duplicates.map((d) => <li key={d}>{linkBatches(d)}</li>)}
         </ul>}
         {ticket.flag_note && <p className="tf-alert tf-alert-warn" data-testid="flag-note"><strong>Set aside:</strong> {ticket.flag_note}</p>}
         {flags.length > 0 && <ul className="tf-alert tf-alert-warn">
@@ -534,6 +534,12 @@ export const ReviewForm = memo(function ReviewForm({
                 Use your catalog name: {ticket.suggestions[f.key]}
               </button>
             )}
+            {canEdit && !ticket.suggestions?.[f.key] && (() => {
+              // What this supplier's approved tickets always say (3 or more, all agreeing). Only offered.
+              const usual = ticket.suggestions?.["usual_" + f.key];
+              return usual && usual !== values[f.key] ? <button type="button" className="tf-link tf-rv-note" data-testid={"usual-" + f.key}
+                onClick={() => setValues({ ...values, [f.key]: usual })}>Usual for this supplier: {usual}</button> : null;
+            })()}
             {canEdit && !ticket.suggestions?.[f.key] && (f.key === "supplier" || f.key === "material_type") && ticket.similar?.[f.key]
               && ticket.similar[f.key] !== values[f.key] && values[f.key] === saved[f.key] && (
               <button type="button" className="tf-link tf-rv-note"
@@ -769,4 +775,12 @@ function TicketHistory({ ticketId, version }: { ticketId: number; version: strin
       </div>
     </details>
   );
+}
+
+/** "…an existing ticket (batch 71, page 10, ticket 2)…" with the batch opened in a new tab, to compare. */
+function linkBatches(text: string) {
+  return text.split(/(batch \d+)/).map((part, i) => {
+    const batch = /^batch (\d+)$/.exec(part);
+    return batch ? <a key={i} href={`/upload?batch=${batch[1]}`} target="_blank" rel="noopener" className="font-semibold underline">{part}</a> : part;
+  });
 }

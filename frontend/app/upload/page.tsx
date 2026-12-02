@@ -629,9 +629,9 @@ export default function Home() {
       {!batch && !opening && <div className="tf-page-heading">
         <div>
           <h1 className="tf-page-title">Document Intake</h1>
-          <p className="tf-page-description">Every document received: originals, processing status and anything that failed. Tickets ready to check also appear in the <a className="tf-link" href="/review">Review Queue</a>.</p>
+          <p className="tf-page-description tf-hide-narrow">Every document received: originals, processing status and anything that failed. Tickets ready to check also appear in the <a className="tf-link" href="/review">Review Queue</a>.</p>
         </div>
-        <div className="tf-status tf-status-attention">Human verification required</div>
+        <div className="tf-status tf-status-attention tf-hide-narrow">Human verification required</div>
       </div>}
 
       {configured === false && (!batch || showUpload) && (

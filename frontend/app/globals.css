@@ -333,3 +333,10 @@ a.tf-share-name:hover { text-decoration: underline; }
 @media (max-width: 560px) {
   .tf-bulk-bar > label, .tf-bulk-bar .tf-field { width: 100%; }
 }
+/* Phones: cost figures fit their cards, and tab rows show that they scroll. */
+@media (max-width: 640px) {
+  .tf-figures > div { min-width: 0; padding: 12px 12px; }
+  .tf-figures .tf-figure, .tf-stat-label + p { font-size: clamp(17px, 5vw, 22px); white-space: nowrap; }
+  .tf-project-bar nav { flex-basis: 100%; margin: 0 -2px; padding-right: 28px; mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); }
+  .tf-section-tabs { padding-right: 28px; mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); }
+}

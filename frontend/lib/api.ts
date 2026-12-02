@@ -1151,3 +1151,15 @@ export async function commitDeliveryImport(id: number, body: { duplicates: Recor
   return (await check(await apiFetch(`${API}/api/delivery-imports/${id}/commit`, json("POST", body)))).json();
 }
 export const deliveryImportFileUrl = (id: number) => `${API}/api/delivery-imports/${id}/file`;
+
+// ---------------------------------------------------------------- setup lists (paste from a spreadsheet)
+
+export type SetupListKind = "projects" | "suppliers" | "materials" | "haulers";
+export type SetupListRow = { line: number; name: string; code?: string; job_location?: string | null; contact?: string | null;
+  action: "add" | "exists" | "repeated"; existing?: string | null; same_as_line?: number | null };
+export type SetupListResult = { kind: SetupListKind; rows: SetupListRow[]; adds: number; existing: number; repeated: number; applied: boolean };
+
+/** Preview (apply=false, saves nothing) or add a pasted list. Names already on file are left as they are. */
+export async function importSetupList(kind: SetupListKind, text: string, apply: boolean): Promise<SetupListResult> {
+  return (await check(await apiFetch(`${API}/api/setup/import/${kind}`, json("POST", { text, apply })))).json();
+}

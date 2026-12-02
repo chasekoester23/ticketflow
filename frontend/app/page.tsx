@@ -22,7 +22,7 @@ function storedHidden(accountId: number) {
   try { return localStorage.getItem(setupKey(accountId)) === "1"; } catch { return false; }
 }
 
-/** First-run steps for a company that hasn't approved a ticket yet. One line, and it can be put away. */
+/** First-run steps for a company that hasn't approved a ticket yet, as one line, once it has data to show. */
 function SetupStrip({ state, onDismiss }: { state: Onboarding; onDismiss: () => void }) {
   const [open, setOpen] = useState(false);
   const done = state.steps.filter((step) => step.done).length;
@@ -44,6 +44,62 @@ function SetupStrip({ state, onDismiss }: { state: Onboarding; onDismiss: () => 
           : <Link prefetch={false} href={step.href} className="font-semibold text-[#253342] hover:underline">{step.title}</Link>}
       </li>)}
     </ol>}
+  </section>;
+}
+
+// The three steps between a new company and its first approved delivery record. Everything
+// else (rates, suppliers, the team, invoices) helps, but can wait until after that.
+const FIRST_RECORD = ["project", "upload", "approve"] as const;
+const ACTION: Record<string, { label: string; href?: string }> = {
+  project: { label: "Create a project", href: "/projects?new=1" },
+  upload: { label: "Upload tickets", href: "/upload" },
+  approve: { label: "Review and approve", href: "/review" },
+  supplier: { label: "Add suppliers" },
+  catalog: { label: "Enter rates" },
+  team: { label: "Add people" },
+  invoice: { label: "Compare an invoice" },
+  company: { label: "Company name" },
+};
+
+/**
+ * What a new company sees instead of a page of zeros: the way to its first approved
+ * delivery record, one step at a time, and the optional setup kept to one side.
+ */
+function GetStarted({ state, onHide }: { state: Onboarding; onHide: () => void }) {
+  const steps = new Map(state.steps.map((step) => [step.key, step]));
+  const path = FIRST_RECORD.map((key) => steps.get(key)).filter((step): step is Onboarding["steps"][number] => Boolean(step));
+  const later = state.steps.filter((step) => !FIRST_RECORD.includes(step.key as typeof FIRST_RECORD[number]) && step.key !== "company");
+  const next = path.find((step) => !step.done);
+  return <section className="tf-panel" aria-labelledby="start-title" data-testid="get-started">
+    <div className="tf-panel-heading">
+      <div>
+        <h2 id="start-title" className="tf-panel-title">Get started</h2>
+        <p className="tf-panel-description">Three steps to your first verified delivery record. Rates and the rest can come after.</p>
+      </div>
+      <button type="button" className="text-[12px] font-medium text-[#5f6c7b] hover:text-[#1d2b38]" onClick={onHide}>Hide</button>
+    </div>
+    <ol className="grid border-t border-[#e8ebee] md:grid-cols-3">
+      {path.map((step, index) => {
+        const current = step === next;
+        const action = ACTION[step.key];
+        return <li key={step.key} aria-current={current ? "step" : undefined}
+          className={`flex flex-col gap-2 border-b border-[#eef0f2] px-4 py-4 md:border-b-0 md:border-r md:last:border-r-0 ${current ? "bg-[#fff8f2]" : ""}`}>
+          <div className="flex items-center gap-2">
+            <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px] font-semibold ${step.done ? "bg-[#e6f3eb] text-[#216c43]" : current ? "bg-[#b4520f] text-white" : "bg-[#eef0f2] text-[#5f6c7b]"}`}>{step.done ? "✓" : index + 1}</span>
+            <h3 className={`text-[14px] font-semibold ${step.done ? "text-[#5f6c7b]" : "text-[#1d2b38]"}`}>{step.title}{step.done && <span className="sr-only"> (done)</span>}</h3>
+          </div>
+          <p className="text-[12.5px] leading-snug text-[#4b5a69]">{step.detail}</p>
+          {current && <Link prefetch={false} href={action?.href ?? step.href} className="tf-primary-button mt-auto self-start">{action?.label ?? step.title} →</Link>}
+          {step.done && <span className="mt-auto text-[12px] font-medium text-[#216c43]">Done</span>}
+        </li>;
+      })}
+    </ol>
+    {later.length > 0 && <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-[#e8ebee] px-4 py-2.5 text-[12.5px]">
+      <span className="font-semibold text-[#4b5a69]">When you&apos;re ready</span>
+      {later.map((step) => step.done
+        ? <span key={step.key} className="text-[#5f6c7b]"><span aria-hidden="true" className="text-[#2f855a]">✓ </span>{step.title}<span className="sr-only"> (done)</span></span>
+        : <Link key={step.key} prefetch={false} href={step.href} className="tf-link text-[12.5px]" title={step.detail}>{step.title}</Link>)}
+    </div>}
   </section>;
 }
 
@@ -87,6 +143,8 @@ export default function DashboardPage() {
     try { if (account) localStorage.setItem(setupKey(account.id), hidden ? "1" : "0"); } catch { /* only a convenience */ }
   }
   const waiting = queue?.summary.total ?? 0;
+  // A company with nothing approved yet: show the way to its first record, not empty charts.
+  const firstRun = setupApplies && !setupHidden && Boolean(report) && report!.by_project.length === 0 && Number(report!.costs.total) === 0;
 
   return <div className="space-y-4">
     <div className="tf-page-heading">
@@ -95,11 +153,12 @@ export default function DashboardPage() {
         <p className="tf-page-description" data-testid="overview-scope">{project ? `${project.code} · ${project.name}` : "All projects"} · approved material and hauling costs</p>
       </div>
     </div>
-    {setupApplies && !setupHidden && onboarding && <SetupStrip state={onboarding} onDismiss={() => hideSetup(true)} />}
-    <RangeControls range={range} onChange={setRange} />
+    {firstRun && onboarding && <GetStarted state={onboarding} onHide={() => hideSetup(true)} />}
+    {setupApplies && !setupHidden && !firstRun && onboarding && <SetupStrip state={onboarding} onDismiss={() => hideSetup(true)} />}
+    {!firstRun && <RangeControls range={range} onChange={setRange} />}
     {error && <div role="alert" className="tf-alert tf-alert-bad">{error}</div>}
 
-    {!report ? <p className="tf-empty" role="status">Loading…</p> : <div className={`space-y-4 ${loading ? "opacity-60" : ""}`}>
+    {firstRun ? null : !report ? <p className="tf-empty" role="status">Loading…</p> : <div className={`space-y-4 ${loading ? "opacity-60" : ""}`}>
       <CostFigures report={report} />
       <p className="tf-waiting" aria-label="Waiting for people">
         <Link prefetch={false} href="/review">{waiting ? `${waiting.toLocaleString()} item${waiting === 1 ? "" : "s"} in the Review Queue` : "Review Queue is clear"}</Link>

@@ -55,16 +55,23 @@ for (const [width, height, size] of SIZES) {
       const camera = page.getByTestId("camera-input");
       await expect(camera).toHaveAttribute("capture", "environment");
       await expect(camera).toHaveAttribute("accept", /image\/jpeg/);
-      await expect(page.getByRole("button", { name: "Take a photo of a ticket" })).toBeVisible();
+      // Mission 03: on a phone or tablet the camera comes first, as the main button, beside "Choose files".
+      await expect(page.getByRole("button", { name: "Take photo" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
+      await expect(page.getByText("Drop scanned tickets here")).toBeHidden();
       await camera.setInputFiles(photo(12));
       await camera.setInputFiles(photo(13));
-      await expect(page.getByText("2 selected file(s)")).toBeVisible();
+      await expect(page.getByText("2 files ready to upload")).toBeVisible();
       // Nothing goes up until a project is chosen.
       const upload = page.getByRole("button", { name: "Upload for entry by hand" });
       await page.getByRole("combobox", { name: "Project" }).selectOption("");
       await expect(upload).toBeDisabled();
       await page.getByRole("combobox", { name: "Project" }).selectOption("1");
+      // The settings are folded away on a phone, with what they're set to.
+      await expect(page.getByTestId("upload-options")).toContainText("Entered by hand");
+      await page.getByText("Upload options").click();
       await page.getByRole("combobox", { name: "Document layout" }).selectOption("single");
+      await expect(page.getByTestId("upload-options")).toContainText("one per page");
       await noSidewaysScroll(page, "upload form");
       await upload.click();
       // A slow connection: it says it's working, and can't be sent twice.
@@ -94,7 +101,7 @@ for (const [width, height, size] of SIZES) {
       await expect(alert).toBeVisible({ timeout: 10_000 });
       await expect(alert).toContainText("Check Upload history first");
       await expect(alert).toBeInViewport();
-      await expect(page.getByText("1 selected file(s)")).toBeVisible();
+      await expect(page.getByText("1 file ready to upload")).toBeVisible();
       await page.getByRole("button", { name: "Upload for entry by hand" }).click();
       await expect(page.getByRole("heading", { name: /Batch #7/ })).toBeVisible();
       expect(server.attempts).toBe(2);

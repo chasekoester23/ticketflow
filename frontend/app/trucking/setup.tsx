@@ -92,7 +92,7 @@ export function HaulingRates({ haulers, rates, projects, canPrice, onChanged }: 
           <td className="text-right tabular-nums">{r.standby_rate ? money(r.standby_rate) : <span className="text-[#5f6c7b]">Not payable</span>}</td>
           <td>{r.effective_from ? day(r.effective_from) : "Any date"}</td><td>{r.effective_to ? day(r.effective_to) : "Open-ended"}</td>
           <td>{r.billing_increment ? `${r.billing_increment} h, ${r.increment_rounding}` : "Hundredths"}</td>
-          <td className="text-right">{canPrice && <button className="text-[11px] font-semibold text-[#8a5260] hover:underline" onClick={() => {
+          <td className="text-right">{canPrice && <button className="text-[11px] font-medium text-[#6b7785] hover:text-[#9b2c2c] hover:underline" onClick={() => {
             if (window.confirm("Remove this agreement? Approved shifts keep the rate they were approved at.")) void act(() => deleteHaulingRate(r.id));
           }}>Remove</button>}</td></tr>)}</tbody>
       </table></div> : <p className="tf-empty">No trucking rates yet. Shifts can be entered, but not approved, until an hourly rate applies.</p>}

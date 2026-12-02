@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ProjectSummary, createProject, getProjectDirectory, setProjectStatus, updateProject, quantityText } from "../../lib/api";
 import { useAccount } from "../account-context";
 import { Dialog } from "../Dialog";
+import { PasteList } from "../PasteList";
 import { useProject } from "../project-context";
 
 const money = (v: string) => `$${Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -78,6 +79,7 @@ export default function ProjectsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<ProjectSummary | "new" | null>(null);
+  const [pasting, setPasting] = useState(false);
   const load = useCallback(() => getProjectDirectory().then(setRows).catch((e) => setError(e.message)), []);
 
   useEffect(() => { void load(); }, [load]);
@@ -107,7 +109,10 @@ export default function ProjectsPage() {
     <div className="tf-page-heading">
       <div><h1 className="tf-page-title">Projects</h1>
         <p className="tf-page-description">Every job, with its open work, verified deliveries and approved costs.</p></div>
-      {canManage && <button type="button" className="tf-primary-button" onClick={() => setEditing("new")}>+ New project</button>}
+      {canManage && <div className="flex flex-wrap gap-2">
+        <button type="button" className="tf-secondary-button" onClick={() => setPasting(true)}>Paste a list</button>
+        <button type="button" className="tf-primary-button" onClick={() => setEditing("new")}>+ New project</button>
+      </div>}
     </div>
 
     {error && <div role="alert" className="tf-alert tf-alert-bad">{error}</div>}
@@ -171,6 +176,10 @@ export default function ProjectsPage() {
     </section>
     <p className="text-[11.5px] text-[#5f6c7b]">Costs are approved figures only. Material cost leaves out approved tickets that have no rate yet; those projects are marked incomplete.</p>
 
+    {pasting && <PasteList kind="projects" onClose={() => setPasting(false)} onAdded={async () => {
+      setPasting(false);
+      await Promise.all([load(), reloadProjects()]);
+    }} />}
     {editing && <ProjectForm editing={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={async (id) => {
       const created = editing === "new";
       setEditing(null);

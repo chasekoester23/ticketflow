@@ -340,7 +340,7 @@ export default function RecordsPage() {
             {STATUS_LABEL[t.status] ?? t.status}
           </span>{t.duplicates.length > 0 &&
             <span className="ml-1.5 text-[10px] font-bold text-red-700" title={t.duplicates.join("\n")}>Possible duplicate</span>}</td>
-          <td className="whitespace-nowrap"><Link prefetch={false} href={`/upload?batch=${t.batch_id}&ticket=${t.id}`}>Review →</Link></td>
+          <td className="whitespace-nowrap"><Link prefetch={false} href={`/upload?batch=${t.batch_id}&ticket=${t.id}`}>{t.status === "verified" || t.status === "skipped" ? "Open" : "Review"} →</Link></td>
         </tr>)}</tbody>
       </table></div>
       {!loading && !rows.length && <div className="tf-empty" data-testid="records-empty">

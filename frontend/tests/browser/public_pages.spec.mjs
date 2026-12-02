@@ -67,7 +67,7 @@ test("every link on the site goes somewhere", async ({ page, request }) => {
   await mockPublic(page);
   await page.goto("/welcome");
   const hrefs = await page.locator("a[href]").evaluateAll((links) => [...new Set(links.map((link) => link.getAttribute("href")))]);
-  expect(hrefs).toEqual(expect.arrayContaining(["/login", "/demo", "/welcome", "#platform", "#intake", "#reconcile", "#trucking", "#costs"]));
+  expect(hrefs).toEqual(expect.arrayContaining(["/login", "/demo", "/welcome", "#film", "#intake", "#reconcile", "#trucking", "#costs"]));
   for (const href of hrefs) {
     if (href.startsWith("#")) await expect(page.locator(href)).toHaveCount(1);
     else expect((await request.get(href)).status(), href).toBe(200);

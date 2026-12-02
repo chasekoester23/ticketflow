@@ -7,7 +7,7 @@ import { ApiError, getAuthMe, getReviewQueue, logOut, type Account, type Permiss
 import { mayNavigate } from "../lib/navigation-guard";
 import { beginSignOut, clearAllDrafts, clearOtherAccountsDrafts, hasDrafts } from "../lib/drafts";
 import { AccountContext } from "./account-context";
-import { ProjectProvider } from "./project-context";
+import { ProjectProvider, useProject } from "./project-context";
 import ProjectPicker from "./ProjectPicker";
 import ProjectBar from "./ProjectBar";
 
@@ -116,17 +116,15 @@ export default function AuthShell({ children }: { children: ReactNode }) {
   // still shows "/" after middleware.ts rewrites it to /welcome, so the path alone can't say.
   const isPublic = process.env.NEXT_PUBLIC_SITE_MODE === "marketing" || PUBLIC_PATHS.includes(pathname);
   const section = sectionOf(pathname);
-  const [pending, setPending] = useState<{ review: number } | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const can = (p?: Permission) => !p || Boolean(account?.permissions?.includes(p));
   const navLink = ({ href, label, icon, badge }: Section) => {
     const active = section?.label === label;
-    const count = badge && pending ? pending[badge] : 0;
     return <Link key={href} href={href} aria-current={active ? "page" : undefined}
       className={`tf-nav-link ${active ? "tf-nav-link-active" : ""}`}
       onClick={(event) => { setMenuOpen(false); onInternalLink(event, href); }}>
       <Icon name={icon} /><span>{label}</span>
-      {count > 0 && <span className="tf-nav-badge" aria-label={`${count} to review`}>{count > 999 ? "999+" : count}</span>}
+      {badge === "review" && <ReviewBadge pathname={pathname} />}
       {active && <span className="tf-nav-active-rule" />}
     </Link>;
   };
@@ -162,16 +160,6 @@ export default function AuthShell({ children }: { children: ReactNode }) {
   }, [isPublic]);
 
   useEffect(() => { setMenuOpen(false); setUploadOpen(false); }, [pathname]);
-
-  // What's waiting for a person, on the sidebar. Refreshed as people move around, at most once a minute.
-  const pendingAt = useRef(0);
-  useEffect(() => {
-    if (isPublic || checking || Date.now() - pendingAt.current < 60_000) return;
-    pendingAt.current = Date.now();
-    // The Review Queue's own total, so the badge and the queue never disagree.
-    getReviewQueue().then((q) => setPending({ review: q.summary.total }))
-      .catch(() => setPending(null));
-  }, [pathname, isPublic, checking]);
 
   // The shell stays up between pages, so nothing waits on this. Each API call is still
   // checked by the server; this catches an ended session or a changed role.
@@ -314,4 +302,25 @@ export default function AuthShell({ children }: { children: ReactNode }) {
       <main id="main-content" tabIndex={-1} className="tf-main focus:outline-none">{!pathname.startsWith("/projects/") && <ProjectBar />}{children}</main>
     </div>
   </div></ProjectProvider></AccountContext.Provider>;
+}
+
+/**
+ * What's waiting for a person, on the sidebar: the Review Queue's own total for the project
+ * the pages are showing (all projects when none is chosen), so the badge and the queue never
+ * disagree. Refreshed when the project changes, and as people move around at most once a minute.
+ */
+function ReviewBadge({ pathname }: { pathname: string }) {
+  const { projectId } = useProject();
+  const [count, setCount] = useState(0);
+  const loaded = useRef<{ at: number; project: string } | null>(null);
+  useEffect(() => {
+    const last = loaded.current;
+    if (last && last.project === projectId && Date.now() - last.at < 60_000) return;
+    loaded.current = { at: Date.now(), project: projectId };
+    let live = true;
+    getReviewQueue(projectId || undefined).then((q) => { if (live) setCount(q.summary.total); }).catch(() => { if (live) setCount(0); });
+    return () => { live = false; };
+  }, [pathname, projectId]);
+  if (count <= 0) return null;
+  return <span className="tf-nav-badge" aria-label={`${count} to review${projectId ? " in this project" : ""}`}>{count > 999 ? "999+" : count}</span>;
 }

@@ -9,6 +9,7 @@ import {
 } from "../../lib/api";
 import { useAccount } from "../account-context";
 import { HaulingRates } from "../trucking/setup";
+import { PasteList } from "../PasteList";
 
 const ACTION_LABEL: Record<PricingEventRow["action"], string> = {
   supplier_added: "Supplier added",
@@ -74,6 +75,7 @@ export default function PricingPage() {
   const [sheetScope, setSheetScope] = useState({ project: "", from: "", until: "" });
   const [ratePreview, setRatePreview] = useState<RatePreview | null>(null);
   const [saving, setSaving] = useState(false);
+  const [pasting, setPasting] = useState<"suppliers" | "materials" | null>(null);
   const [aliases, setAliases] = useState<NameAliasRow[]>([]);
   const [aliasForm, setAliasForm] = useState({ kind: "supplier" as "supplier" | "material", alias: "", target: "" });
   const [sheet, setSheet] = useState("");
@@ -137,11 +139,13 @@ export default function PricingPage() {
     {tab === "trucking" && <TruckingRates canPrice={canManage} />}
     {tab === "material" && <>
 
+    {pasting && <PasteList kind={pasting} onClose={() => setPasting(null)} onAdded={() => { setPasting(null); void load(); }} />}
     <div className="grid gap-5 lg:grid-cols-2">
       <section className="tf-panel">
         <div className="tf-panel-heading">
           <div><h2 className="tf-panel-title">Suppliers</h2><p className="tf-panel-description">Companies delivering material to your jobs</p></div>
-          <span className="tf-status">{suppliers.length} suppliers</span>
+          <span className="flex items-center gap-3">{canManage && <button type="button" className="tf-link text-[12px]" onClick={() => setPasting("suppliers")}>Paste a list</button>}
+            <span className="tf-status">{suppliers.length} suppliers</span></span>
         </div>
         {canManage && <form className="flex gap-2 border-b border-[#e9edf0] p-4"
           onSubmit={(e) => { e.preventDefault(); void act(async () => { await createSupplier(newSupplier.trim()); setNewSupplier(""); }); }}>
@@ -154,7 +158,7 @@ export default function PricingPage() {
           {suppliers.map((s) => <li key={s.id} className="flex items-center justify-between gap-4 px-5 py-3">
             <span className="truncate text-[12px] font-semibold text-[#354555]">{s.name}</span>
             {canManage && <button disabled={saving} onClick={() => void remove("suppliers", s.id, s.name)}
-              className="text-[11px] font-semibold text-[#8a5260] hover:underline">Remove</button>}
+              className="text-[11px] font-medium text-[#6b7785] hover:text-[#9b2c2c] hover:underline">Remove</button>}
           </li>)}
         </ul> : <p className="tf-empty" data-testid="suppliers-empty">{canManage
           ? "No suppliers yet. Add each company that delivers to your jobs, spelled the way your tickets spell it. Rates come next."
@@ -164,7 +168,8 @@ export default function PricingPage() {
       <section className="tf-panel">
         <div className="tf-panel-heading">
           <div><h2 className="tf-panel-title">Material types</h2><p className="tf-panel-description">Match the material descriptions on your tickets</p></div>
-          <span className="tf-status">{materials.length} materials</span>
+          <span className="flex items-center gap-3">{canManage && <button type="button" className="tf-link text-[12px]" onClick={() => setPasting("materials")}>Paste a list</button>}
+            <span className="tf-status">{materials.length} materials</span></span>
         </div>
         {canManage && <form className="flex gap-2 border-b border-[#e9edf0] p-4"
           onSubmit={(e) => { e.preventDefault(); void act(async () => { await createMaterial(newMaterial.trim()); setNewMaterial(""); }); }}>
@@ -177,7 +182,7 @@ export default function PricingPage() {
           {materials.map((m) => <li key={m.id} className="flex items-center justify-between gap-4 px-5 py-3">
             <div><span className="text-[12px] font-semibold text-[#354555]">{m.name}</span></div>
             {canManage && <button disabled={saving} onClick={() => void remove("materials", m.id, m.name)}
-              className="text-[11px] font-semibold text-[#8a5260] hover:underline">Remove</button>}
+              className="text-[11px] font-medium text-[#6b7785] hover:text-[#9b2c2c] hover:underline">Remove</button>}
           </li>)}
         </ul> : <p className="tf-empty">{canManage
           ? "No materials yet. Add each material as your tickets name it, such as No. 57 Stone."
@@ -191,7 +196,7 @@ export default function PricingPage() {
           <p className="tf-panel-description">A ticket takes its project&apos;s agreement if there is one, otherwise the company rate, and within either the latest rate starting on or before its delivery date. Approved tickets keep the rate they were approved at.</p></div>
         <span className="tf-status">{rates.length} rates</span>
       </div>
-      {canManage && <form className="grid items-end gap-3 border-b border-[#e9edf0] p-5 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_140px_140px_130px_120px_auto]"
+      {canManage && <form className="grid items-end gap-3 border-b border-[#e9edf0] p-5 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,1.2fr)_150px_150px]"
         onSubmit={(e) => { e.preventDefault(); void act(async () => {
           await saveRate(Number(rateForm.supplier), Number(rateForm.material), rateForm.price, scopeOf(rateForm.project, rateForm.from, rateForm.until),
             // Only when chosen: re-saving a price never clears a freight setting by accident.
@@ -264,7 +269,7 @@ export default function PricingPage() {
           <td className="whitespace-nowrap tabular-nums">{r.effective_to ? longDate(r.effective_to) : <span className="text-[#5d6b7b]">Open-ended</span>}</td>
           <td className="text-right font-bold tabular-nums">{`$${Number(r.unit_price).toFixed(2)}`}<span className="font-normal text-[#5f6c7b]">/{UNIT_LABEL[r.unit ?? "ton"]?.per ?? r.unit}</span>{r.freight === "included" && <span className="block text-[10.5px] font-semibold text-[#216c43]">freight included</span>}</td>
           <td className="text-right">{canManage && <button disabled={saving} onClick={() => void remove("rates", r.id, "this rate")}
-            className="text-[11px] font-semibold text-[#8a5260] hover:underline">Remove</button>}</td>
+            className="text-[11px] font-medium text-[#6b7785] hover:text-[#9b2c2c] hover:underline">Remove</button>}</td>
         </tr>)}</tbody>
       </table></div>
       {!rates.length && <p className="tf-empty" data-testid="rates-empty">{!canManage
@@ -377,7 +382,7 @@ export default function PricingPage() {
         <tbody>{aliases.filter((a) => !a.removed_at).map((a) => <tr key={a.id}>
           <td className="capitalize">{a.kind}</td><td className="font-semibold">{a.alias}</td><td>{a.target}</td><td>{a.added_by ?? "—"}</td>
           <td className="text-right">{canManage && <button disabled={saving} onClick={() => void act(() => removeAlias(a.id))}
-            className="text-[11px] font-semibold text-[#8a5260] hover:underline">Remove</button>}</td>
+            className="text-[11px] font-medium text-[#6b7785] hover:text-[#9b2c2c] hover:underline">Remove</button>}</td>
         </tr>)}</tbody>
       </table></div> : <p className="tf-empty">No other spellings saved.</p>}
     </section>
