@@ -70,6 +70,33 @@ def _drain_job_for_tests() -> None:
         jobqueue.execute_claimed(db, job_id, token, extractor_factory=get_extractor)
 
 
+def _pdf_problem(data: bytes) -> str | None:
+    try:
+        splitter.check_pdf(data, dpi=settings.render_dpi, max_pages=settings.max_pdf_pages,
+                           max_page_pixels=settings.max_rendered_page_pixels,
+                           max_total_pixels=settings.max_total_pdf_pixels)
+    except splitter.PdfError as exc:
+        return str(exc)
+    return None
+
+
+def _already_uploaded(db: Session, organization_id: int, validated: list) -> list[str]:
+    """Files in this upload whose exact bytes are already in one of this company's batches,
+    and weren't a failure there. Named with the batch, so the person can open it."""
+    checksums = {checksum: name for _, name, _, checksum in validated}
+    rows = db.execute(
+        select(UploadedFile.sha256, UploadedFile.batch_id, Batch.created_at)
+        .join(Batch, Batch.id == UploadedFile.batch_id)
+        .where(Batch.organization_id == organization_id, UploadedFile.sha256.in_(list(checksums)),
+               UploadedFile.status != "failed")
+        .order_by(Batch.id)
+    ).all()
+    first: dict[str, int] = {}
+    for checksum, batch_id, _ in rows:
+        first.setdefault(checksum, batch_id)
+    return [f"{checksums[c]} is already in batch #{b}" for c, b in first.items()]
+
+
 @router.post("/batches", response_model=BatchOut, dependencies=[Depends(limited("uploads"))])
 def create_batch(
     background: BackgroundTasks,
@@ -128,6 +155,9 @@ def create_batch(
             rejected.append(f"{original_name}: exceeds the {settings.max_upload_bytes // (1024 * 1024)} MB file limit")
         elif not _sniff_ok(data, ext):
             rejected.append(f"{original_name}: content does not match its file extension")
+        elif ext == ".pdf" and (problem := _pdf_problem(data)):
+            # Caught here, not minutes later in the worker: the same limits and the same words.
+            rejected.append(f"{original_name}: {problem}")
         else:
             validated.append((up, original_name, ext, pipeline.sha256_bytes(data)))
         up.file.seek(0)
@@ -142,6 +172,16 @@ def create_batch(
         raise HTTPException(400, "Upload rejected; no files were processed. Remove or replace: " + "; ".join(rejected))
     if not validated:
         raise HTTPException(400, "No valid files were provided")
+    seen: dict[str, str] = {}
+    twice = [f"{name} and {seen[checksum]} are the same file" for _, name, _, checksum in validated
+             if checksum in seen or seen.setdefault(checksum, name) is None]
+    if twice:
+        raise HTTPException(400, "Upload rejected; no files were processed. " + "; ".join(twice))
+    repeats = _already_uploaded(db, organization_id, validated)
+    if repeats:
+        # The same bytes would be read again (an AI read per ticket) and every ticket would
+        # come back as a duplicate to dismiss. A file whose earlier upload failed can be sent again.
+        raise HTTPException(409, "Already uploaded; no files were processed. " + "; ".join(repeats))
 
     batch = Batch(layout=layout, intake_mode=intake_mode, status="uploaded",
                   project_id=project_id, organization_id=organization_id,

@@ -4,6 +4,7 @@ make_ticket_image draws a printed-style ticket; make_scan_pdf places up to four 
 mimicking the flatbed-scanner workflow, then wraps the page in a PDF.
 """
 import io
+import itertools
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -39,10 +40,22 @@ def make_scan_page(tickets: list[dict], page_size=(1700, 2200)) -> Image.Image:
     return page
 
 
+# Each generated PDF is a different file, as two real scans of the same paper always are
+# (a scanner stamps its own time and id). The pages, and so every ticket image and its hash,
+# are identical: duplicate guards still see the same tickets. Only the file bytes differ, which
+# the upload's same-file check (Mission 03) looks at. A test that means to send the very same
+# file twice keeps one bytes object and sends it twice.
+_scan_number = itertools.count(1)
+
+
+def _scan_title() -> str:
+    return f"Fictional scan {next(_scan_number)}"
+
+
 def make_scan_pdf(tickets: list[dict] | None = None) -> bytes:
     page = make_scan_page(tickets or TICKETS)
     buf = io.BytesIO()
-    page.save(buf, format="PDF", resolution=200)
+    page.save(buf, format="PDF", resolution=200, title=_scan_title())
     return buf.getvalue()
 
 
@@ -74,7 +87,7 @@ def make_page(slots: list, page_size=(1700, 2200)) -> Image.Image:
 
 def make_pdf(pages: list[Image.Image]) -> bytes:
     buf = io.BytesIO()
-    pages[0].save(buf, format="PDF", resolution=200, save_all=True, append_images=pages[1:])
+    pages[0].save(buf, format="PDF", resolution=200, save_all=True, append_images=pages[1:], title=_scan_title())
     return buf.getvalue()
 
 

@@ -67,12 +67,11 @@ def test_pdf_page_limit_fails_visibly_without_creating_tickets(client, monkeypat
             document.new_page(width=612, height=792)
         pdf = document.tobytes()
     result = upload(client, "long-scan.pdf", pdf)
-    assert result.status_code == 200
-    bid = result.json()["id"]
-    batch = client.get(f"/api/batches/{bid}").json()
-    assert batch["status"] == "failed"
-    assert "per-file limit is 2" in batch["files"][0]["error"]
-    assert client.get(f"/api/batches/{bid}/tickets").json() == []
+    # Refused when it's uploaded (Mission 03), with the worker's own words, instead of being
+    # stored, queued and failed later: nothing is stored and no ticket exists.
+    assert result.status_code == 400
+    assert "long-scan.pdf: PDF contains 3 pages; the per-file limit is 2" in result.json()["detail"]
+    assert client.get("/api/batches").json() == []
 
 
 def test_oversized_pdf_page_is_rendered_within_the_pixel_limit(client, monkeypatch):

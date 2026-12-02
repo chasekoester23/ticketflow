@@ -181,12 +181,14 @@ def test_one_bad_file_rejects_the_whole_upload(client):
 
 def test_uploading_the_same_scan_twice_cant_be_approved_twice(client):
     project = client.post("/api/projects", json={"code": "S", "name": "Fictional"}).json()
-    pdf = make_pdf([make_page(TICKETS)])
-    for _ in range(2):
-        client.post("/api/batches", data={"layout": "grid_2x2", "intake_mode": "manual", "project_id": project["id"]},
-                    files=[("files", ("scan.pdf", pdf, "application/pdf"))])
+    # The identical file is refused at upload now (test_upload_guards), so the same page arrives
+    # again the way it does in practice: rescanned inside a longer scan. The crops are identical.
+    page = make_page(TICKETS)
+    for pdf in (make_pdf([page]), make_pdf([page, page])):
+        assert client.post("/api/batches", data={"layout": "grid_2x2", "intake_mode": "manual", "project_id": project["id"]},
+                           files=[("files", ("scan.pdf", pdf, "application/pdf"))]).status_code == 200
     tickets = [t for b in client.get("/api/batches").json() for t in client.get(f"/api/batches/{b['id']}/tickets").json()]
-    assert len(tickets) == 8
+    assert len(tickets) == 12
     first, second = tickets[0], next(t for t in tickets[1:] if t["position"] == tickets[0]["position"] and t["batch_id"] != tickets[0]["batch_id"])
     values = dict(ticket_number="1", delivery_date="2026-10-15", material_type="Sand", tonnage="10", supplier="S", job_location="J")
     client.patch(f"/api/tickets/{first['id']}", json=values)

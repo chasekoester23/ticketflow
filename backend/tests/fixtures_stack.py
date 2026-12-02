@@ -204,9 +204,9 @@ def build_stack(tmp_path: Path, postgres_engine, test_database_url: str | None, 
 def scan_batch(client: httpx.Client, files: int = 3, *, intake: str = "manual") -> int:
     """Upload ``files`` PDFs of one page of four fictional tickets each."""
     from .sample_data import TICKETS, make_page, make_pdf
-    pdf = make_pdf([make_page(TICKETS)])
+    page = make_page(TICKETS)
     response = client.post("/api/batches", data={"layout": "grid_2x2", "intake_mode": intake, "project_id": "1"},
-                           files=[("files", (f"scan-{n}.pdf", pdf, "application/pdf")) for n in range(files)])
+                           files=[("files", (f"scan-{n}.pdf", make_pdf([page]), "application/pdf")) for n in range(files)])
     assert response.status_code == 200, response.text
     return response.json()["id"]
 

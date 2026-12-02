@@ -57,6 +57,70 @@ def render_page(page, dpi: int, max_pixels: int) -> Image.Image:
     return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
 
+def _check_open_pdf(doc, data: bytes, dpi: int, max_pages: int, max_page_pixels: int, max_total_pixels: int) -> None:
+    """Every limit that can be decided without drawing a page. Shared by upload and the worker,
+    so a file is refused with the same words wherever it's caught."""
+    if doc.needs_pass:
+        raise PdfError("PDF is password protected")
+    if doc.page_count == 0:
+        raise PdfError("PDF has no pages")
+    if doc.page_count > max_pages:
+        raise PdfError(
+            f"PDF contains {doc.page_count} pages; the per-file limit is {max_pages}. "
+            "Split this scan into smaller PDFs."
+        )
+    damaged = incomplete_reason(doc, data)
+    if damaged:
+        raise PdfError(damaged)
+    total_pixels = 0
+    for page in doc:
+        zoom = page_zoom(page, dpi, max_page_pixels)
+        total_pixels += math.ceil(page.rect.width * zoom) * math.ceil(page.rect.height * zoom)
+        if total_pixels > max_total_pixels:
+            raise PdfError("PDF is too large to process safely. Split it into smaller files.")
+
+
+def check_pdf(
+    data: bytes,
+    dpi: int = 200,
+    *,
+    max_pages: int = 20,
+    max_page_pixels: int = 14_000_000,
+    max_total_pixels: int = 70_000_000,
+) -> None:
+    """Refuse at upload a PDF that is over the size limits the worker enforces, so a long or huge
+    scan is turned away in seconds instead of failing minutes later. Nothing is rendered.
+
+    Only the limits: a PDF that can't be opened, is password protected or damaged is left to the
+    worker, which records it as a failed file on the batch. That record is what keeps a scan
+    check and its invoice comparison incomplete, so it isn't skipped here."""
+    try:
+        doc = fitz.open(stream=data, filetype="pdf")
+    except Exception:
+        return
+    try:
+        if doc.needs_pass or doc.page_count == 0:
+            return
+        if doc.page_count > max_pages:
+            raise PdfError(
+                f"PDF contains {doc.page_count} pages; the per-file limit is {max_pages}. "
+                "Split this scan into smaller PDFs."
+            )
+        total_pixels = 0
+        for page in doc:
+            zoom = page_zoom(page, dpi, max_page_pixels)
+            total_pixels += math.ceil(page.rect.width * zoom) * math.ceil(page.rect.height * zoom)
+            if total_pixels > max_total_pixels:
+                raise PdfError("PDF is too large to process safely. Split it into smaller files.")
+    except PdfError as exc:
+        if "per-file limit" in str(exc) or "too large" in str(exc):
+            raise
+    except Exception:
+        return
+    finally:
+        doc.close()
+
+
 def render_pdf_pages(
     data: bytes,
     dpi: int = 200,
@@ -71,18 +135,7 @@ def render_pdf_pages(
     except Exception as exc:
         raise PdfError("Could not open PDF. Check the document and try again.") from exc
     try:
-        if doc.needs_pass:
-            raise PdfError("PDF is password protected")
-        if doc.page_count == 0:
-            raise PdfError("PDF has no pages")
-        if doc.page_count > max_pages:
-            raise PdfError(
-                f"PDF contains {doc.page_count} pages; the per-file limit is {max_pages}. "
-                "Split this scan into smaller PDFs."
-            )
-        damaged = incomplete_reason(doc, data)
-        if damaged:
-            raise PdfError(damaged)
+        _check_open_pdf(doc, data, dpi, max_pages, max_page_pixels, max_total_pixels)
         pages: list[Image.Image] = []
         total_pixels = 0
         for page in doc:

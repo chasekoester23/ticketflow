@@ -327,7 +327,7 @@ BAD_SCANS = [
     # Rendered within the pixel limit (as a phone photo-PDF is), so 12-point text on a
     # 200-inch page is too small to see: it fails by name for a person to inspect.
     ("huge.pdf", _huge, "No ticket content detected"),
-    ("long.pdf", _too_many_pages, "limit is 20"),
+    ("long.pdf", _too_many_pages, 400),  # over the page limit: refused at upload since Mission 03
     ("image.pdf", lambda: PNG, 400),
     ("scan.png", lambda: make_pdf([make_page(TICKETS)]), 400),
     ("photo.jpg", lambda: b"\xff\xd8\xff" + b"\x00" * 64, "Could not read image"),
