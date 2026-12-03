@@ -102,4 +102,66 @@ Deliberately not in scope:
 | P9 Phone tabs | Done | Project and section tab rows fade at the edge when they scroll, and the current tab is scrolled into view. | `ProjectBar.tsx`, `globals.css`; screen 2 |
 | F11 Supplier memory | Done | "Usual for this supplier: …" is offered under material and job location when 3 or more approved tickets from that supplier all agree. It's only a suggestion: a click applies it, and it never replaces a value read from the ticket. | `ReviewForm.tsx` (the backend already sent `usual_*`) |
 | P10 Lifecycle | Done | The full demo lifecycle was re-run on this branch in an isolated copy: about 2,500 tickets, trucking and 45 invoices entered through the API, with independently calculated expected results. | `verify_demo.py`: **34 of 34 figures match** |
-| P11 Regression | See verification | | |
+| P11 Regression | Done | SQLite, PostgreSQL, browser (with accessibility), type check, lifecycle | See Verification |
+
+Also reviewed, no change needed:
+- **Hourly shift entry on a phone:** a single column of 12 large fields with no sideways scroll. Today's date isn't pre-filled on purpose: times on a time sheet aren't guessed.
+- **The review screen:** keyboard-first, scan beside the fields, actions pinned on phones.
+- **Phone photo orientation:** handled by EXIF transpose.
+
+## Verification (this branch, 2026-12-02)
+
+| Check | Result |
+|---|---|
+| Backend, SQLite | **1,788 passed**, 37 skipped, 3 xfailed, 0 failed (Mission 02: 1,780; the 8 new upload-guard tests) |
+| Backend, PostgreSQL 16 | **1,812 passed**, 13 skipped, 3 xfailed, 0 failed (Mission 02: 1,804) |
+| Browser suite, production build, with axe accessibility checks | **371 passed**, 1 skipped (the opt-in timing benchmark), 0 failed |
+| Full lifecycle (demo seed through the API, about 2,500 tickets, trucking, 45 invoices; isolated copy) | `verify_demo.py` **34 of 34** figures match the independently calculated results |
+| Every screen at desktop, tablet and phone, before and after | 63 of 63: no console errors, no sideways scroll |
+| Type check | Clean |
+
+Tests changed, and why:
+- **`public_pages.spec.mjs`:** the homepage's hero link is now `#film`, from the website change on `feature/website`. That change had broken this test, and it wasn't caught there.
+- **`mobile-intake.spec.mjs`:** now checks the new phone layout ("Take photo", "Choose files", folded options).
+- **Two page-limit tests:** now expect the earlier refusal at upload.
+- **One approval-guard test:** sends the repeated page inside a longer scan instead of the identical file.
+- **`sample_data.py`:** makes each generated PDF a distinct file.
+
+No test was loosened. Every scan-level duplicate and approval guard is still exercised.
+
+## Pilot readiness: updated assessment
+
+| Criterion | Before Mission 03 | Now |
+|---|---|---|
+| A new company reaches its first verified record without help | Possible but unguided: a one-line strip above $0 cards, 8 equal-looking steps, and bulk setup only through the API | **Guided:** 3 steps with a button each, optional steps separate, and bulk lists can be pasted |
+| A field user can photograph and upload tickets on a phone | Yes, but the camera was a secondary button below the fold | **Camera first,** options folded |
+| Long or huge PDFs | Accepted, then failed minutes later | **Refused at upload** with the reason |
+| The same file uploaded twice | Read again (AI cost), duplicates queued | **Refused,** naming the batch |
+| Numbers readable on a phone | Two Overview figures clipped | All fit (measured) |
+| Figures consistent across screens | Badge 158 vs queue 39 | Consistent |
+| Totals correct end to end | 34 of 34 (Mission 02) | 34 of 34 on this branch |
+
+Remaining blockers before the first real contractor, in order. None is a code defect found in this audit; most need you.
+1. **Hosted pilot setup (you):** Railway `api` and `worker`, PostgreSQL, R2 storage, a capped Gemini key. Set `APP_ENVIRONMENT=pilot`, then run one backup and restore drill there. `docs/deploy/readiness.md` §3 has the exact list.
+2. **Real, permissioned tickets:** nothing in this repo can measure handwriting accuracy, faint-scan thresholds or real review time. It's still the most valuable next step.
+3. **Accounts:** no email invitations or password reset by email; owners hand out one-time passwords (Team page). That's workable for a pilot company of a few people, but not beyond.
+4. **Independent security review** before production, not before a supervised pilot (`SECURITY_PRELAUNCH.md`).
+5. **Company creation** is a founder action (`scripts/create_company.py`). That's fine for a pilot; self-serve sign-up waits for pricing.
+
+## Decisions and trade-offs
+
+- **Repeat uploads are refused, not silently re-read.** Refusing costs one sentence of friction in the rare legitimate case. Re-uploading after a failure still works, and a mis-filed batch is moved with "Change project". Silent re-reading costs AI money and a queue of duplicates every time it happens.
+- **Only size limits are checked at upload.** A damaged or locked PDF still goes to the worker, because its failed-file record is what keeps scan checks and invoice comparisons honestly incomplete.
+- **First-run guidance replaces the dashboard only while there's nothing to show,** and can be hidden. The established dashboard is unchanged.
+- **No new feature areas.** Paste a list and the supplier suggestions were existing backend capability that the interface hadn't shown.
+
+## Recommended next priorities
+
+1. Run 50 to 100 real, permissioned tickets through the hosted pilot setup. Measure accuracy and review time, and calibrate faint-slot thresholds.
+2. Email invitations and password reset (the account gap that limits growing a pilot company).
+3. Mission 02's remaining intake items:
+   - the first ticket shouldn't wait for every page to be drawn;
+   - one failed read shouldn't mark the whole batch failed;
+   - byte-level upload progress on phones;
+   - a drawing tool for a missed ticket region.
+4. Merge PR #43 (`feature/document-intake`) and this branch once you've reviewed them. Then switch the marketing deploy to `main`.
